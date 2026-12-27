@@ -24,7 +24,7 @@ dashmap = "6"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 hex = "0.4"
-getrandom = "0.3"
+getrandom = "0.4"
 clap = { version = "4", features = ["derive"] }
 thiserror = "2"
 
