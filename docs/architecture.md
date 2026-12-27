@@ -26,12 +26,12 @@ niuterm 服务 (独立账户 niuterm，拒绝 root)
 
 ## 技术栈
 
-| 层   | 技术                                                                 |
-| ---- | -------------------------------------------------------------------- |
-| 后端 | Rust 2024 edition（MSRV 1.89）、tokio、axum 0.8、russh 0.67、aes-gcm |
-| 前端 | Vue 3、Vite 8、TypeScript 5、`@xterm/xterm` 6、Pinia 4               |
-| 打包 | fnpack 1.3.4、zig（musl C 交叉编译器）、静态 musl 二进制、双架构 FPK |
-| 质量 | cargo fmt / clippy / test、Prettier、vue-tsc、生命周期验收脚本       |
+| 层   | 技术                                                                         |
+| ---- | ---------------------------------------------------------------------------- |
+| 后端 | Rust 2024 edition（MSRV 1.89）、tokio、axum 0.8、russh 0.67、aes-gcm         |
+| 前端 | Vue 3、Vite 8、TypeScript 7、`@xterm/xterm` 6、Pinia 4                       |
+| 打包 | fnpack 1.3.4、zig（musl C 交叉编译器）、静态 musl 二进制、双架构 FPK         |
+| 质量 | cargo fmt / clippy / test、Prettier、tsc（content mapper）、生命周期验收脚本 |
 
 ## 目录结构
 

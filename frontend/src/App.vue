@@ -18,7 +18,7 @@ const terminals = useTerminalStore()
 
 const name = ref('')
 const host = ref('')
-const port = ref<number>(22)
+const port = ref<number | ''>(22)
 const username = ref('')
 const authMethod = ref<AuthMethod>('password')
 const password = ref('')
