@@ -1280,7 +1280,7 @@ dependencies = [
  "clap",
  "dashmap",
  "futures-util",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "hex",
  "http-body-util",
  "hyper",
