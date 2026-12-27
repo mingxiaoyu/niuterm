@@ -1,0 +1,20 @@
+# Dependencies
+node_modules/
+
+# Build outputs and generated files
+target/
+dist/
+build/
+frontend/dist/
+niuterm/app/ui/
+.tools/
+.mimocode/
+
+# Lockfiles
+package-lock.json
+frontend/package-lock.json
+Cargo.lock
+
+# Packaged artifacts
+*.fpk
+*.tgz

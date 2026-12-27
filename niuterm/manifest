@@ -1,0 +1,16 @@
+appname      = niuterm
+version      = 1.0.0
+display_name = Niuterm
+desc         = 飞牛 fnOS 原生 SSH 终端，基于 Rust + tokio + russh 实现，通过 fnOS 统一网关访问，独立低权限账户运行，不额外开放 TCP 端口。
+source       = thirdparty
+platform     = x86
+maintainer   = mingxiaoyu
+maintainer_url = https://github.com/mingxiaoyu/niuterm
+distributor  = mingxiaoyu
+distributor_url = https://github.com/mingxiaoyu/niuterm
+os_min_version = 1.1.3100
+desktop_uidir  = ui
+desktop_applaunchname = niuterm.main
+ctl_stop     = true
+checkport    = false
+disable_authorization_path = true

@@ -1,0 +1,146 @@
+:root {
+  --bg: #f6f7f9;
+  --panel: #ffffff;
+  --panel-bg: #ffffff;
+  --fg: #111827;
+  --muted: #6b7280;
+  --line: #e5e7eb;
+  --border: #e5e7eb;
+  --hover: #f3f4f6;
+  --accent: #2563eb;
+  --accent-soft: #e8efff;
+  --accent-text: #2563eb;
+  --button-bg: #ffffff;
+  --button-fg: #111827;
+  --ok: #16a34a;
+  --danger: #dc2626;
+  --term: #0d1117;
+  --term-fg: #d1d5db;
+  --shadow: 0 12px 40px rgba(15, 23, 42, 0.18);
+  color-scheme: light;
+}
+
+:root.dark {
+  --bg: #0b0f17;
+  --panel: #111827;
+  --panel-bg: #111827;
+  --fg: #e5e7eb;
+  --muted: #9ca3af;
+  --line: #243041;
+  --border: #243041;
+  --hover: #1a2332;
+  --accent: #60a5fa;
+  --accent-soft: #16294a;
+  --accent-text: #93c5fd;
+  --button-bg: #111827;
+  --button-fg: #e5e7eb;
+  --ok: #16a34a;
+  --danger: #dc2626;
+  --term: #05080d;
+  --term-fg: #d1d5db;
+  --shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+}
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font:
+    14px/1.5 system-ui,
+    -apple-system,
+    'Segoe UI',
+    'PingFang SC',
+    'Microsoft YaHei',
+    sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+
+button {
+  cursor: pointer;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--fg);
+  font: inherit;
+  line-height: 1.5;
+}
+
+button:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+button.primary:hover:not(:disabled) {
+  background: var(--accent);
+  filter: brightness(1.08);
+}
+
+button.ghost {
+  background: var(--button-bg);
+  color: var(--button-fg);
+  border-color: var(--border);
+}
+
+button.ghost:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+input,
+select,
+textarea {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  min-width: 0;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+input[type='checkbox'] {
+  width: auto;
+  padding: 0;
+  margin: 0;
+  box-shadow: none;
+  accent-color: var(--accent);
+}
+
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}

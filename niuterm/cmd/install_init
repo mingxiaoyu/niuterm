@@ -1,0 +1,8 @@
+#!/bin/bash
+### Called before the user installs the application: stop any running instance.
+set -uo pipefail
+DIR="$(cd "$(dirname "$0")" && pwd)"
+if [ -x "${DIR}/main" ]; then
+    "${DIR}/main" stop || true
+fi
+exit 0

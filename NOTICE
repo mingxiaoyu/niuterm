@@ -1,0 +1,23 @@
+Niuterm
+Copyright 2026 Niuterm Contributors
+
+This product includes software developed by the Niuterm contributors,
+licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party dependencies (each under its own license):
+
+- Vue 3 (MIT)
+- Vite (MIT)
+- @xterm/xterm and @xterm/addons (MIT)
+- Pinia (MIT)
+- tokio (MIT)
+- axum (MIT)
+- russh / russh-keys (Apache-2.0 OR MIT)
+- nix (MIT OR Apache-2.0)
+- serde / serde_json (MIT OR Apache-2.0)
+- tokio-util / futures-util (MIT OR Apache-2.0)
+- dashmap (MIT)
+- tracing / tracing-subscriber (MIT OR Apache-2.0)
+- sha2 / hex (MIT OR Apache-2.0)
+- clap (MIT OR Apache-2.0)
+- thiserror (MIT OR Apache-2.0)

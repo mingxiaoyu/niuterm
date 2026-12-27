@@ -1,0 +1,6 @@
+#!/bin/bash
+### Called after the user installs the application: restart to load new files.
+set -uo pipefail
+DIR="$(cd "$(dirname "$0")" && pwd)"
+"${DIR}/main" restart || true
+exit 0

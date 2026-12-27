@@ -1,0 +1,33 @@
+[
+  {
+    "stepTitle": "卸载 Niuterm",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "卸载将停止 Niuterm 服务并移除应用文件。请选择如何处理已保存的连接配置、主机指纹与日志。"
+      },
+      {
+        "type": "radio",
+        "field": "wizard_data_action",
+        "label": "数据保留选项",
+        "initValue": "keep",
+        "options": [
+          {
+            "label": "保留数据（推荐，重新安装后可恢复）",
+            "value": "keep"
+          },
+          {
+            "label": "删除所有数据（不可恢复）",
+            "value": "delete"
+          }
+        ],
+        "rules": [
+          {
+            "required": true,
+            "message": "请选择数据保留选项"
+          }
+        ]
+      }
+    ]
+  }
+]

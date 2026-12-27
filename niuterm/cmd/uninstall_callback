@@ -1,0 +1,41 @@
+#!/bin/bash
+### Called after the user uninstalls the application: optionally delete app data.
+set -uo pipefail
+
+DATA_DIR="${TRIM_PKGVAR:-}"
+CONF_DIR="${TRIM_PKGETC:-}"
+ACTION="${wizard_data_action:-keep}"
+
+clear_dir() {
+    local dir="$1"
+    case "${dir}" in
+        ""|"/"|*".."*)
+            echo "ERROR: refusing to delete invalid directory: ${dir:-<empty>}" >&2
+            return 1
+            ;;
+    esac
+    if [ -d "${dir}" ]; then
+        # Remove contents only; the directory itself is managed by fnOS.
+        local rc=0
+        local entry
+        for entry in "${dir}"/* "${dir}"/.[!.]* "${dir}"/..?*; do
+            if [ -e "${entry}" ] || [ -L "${entry}" ]; then
+                rm -rf -- "${entry}" || rc=1
+            fi
+        done
+        if [ "${rc}" -ne 0 ]; then
+            echo "ERROR: failed to delete Niuterm data in ${dir}" >&2
+            return 1
+        fi
+    fi
+    return 0
+}
+
+if [ "${ACTION}" = "delete" ]; then
+    clear_dir "${DATA_DIR}" || exit 1
+    if [ -n "${CONF_DIR}" ]; then
+        clear_dir "${CONF_DIR}" || exit 1
+    fi
+fi
+
+exit 0

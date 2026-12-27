@@ -1,0 +1,12 @@
+# 仓库协作规范
+
+## 提交范围
+
+- 普通功能/修复/文档提交不要包含版本发布相关改动：
+  - 根版本文件：`VERSION`
+  - 变更日志：`CHANGELOG.md` 的版本段与版本链接
+  - 包版本号：`Cargo.toml`、`Cargo.lock`（仅 `niuterm` 包）、`package.json`、`package-lock.json`（根与 `packages[""]`）、`frontend/package.json`、`frontend/package-lock.json`（根与 `packages[""]`）、`niuterm/manifest` 的 `version`
+  - 文档与模板中的当前版本/示例版本号：`README.md`、`README.en.md`、`docs/README.md`、`docs/user-guide.md`、`docs/build.md`、`.github/ISSUE_TEMPLATE/bug_report.yml`
+- 发起普通 commit 时，默认将这些版本相关改动留在工作区，不暂存、不提交，无需用户重复提醒。
+- 仅当用户明确要求发版、升级版本或提交版本改动时，才单独提交版本相关改动；发版时按 `docs/build.md` 的「版本管理」「发布检查清单」同步以上全部文件。
+- 提交前检查 `git diff --cached --name-only`，确认未暂存上述版本相关改动（用户明确要求时除外）。
