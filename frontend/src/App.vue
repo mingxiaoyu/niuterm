@@ -13,6 +13,8 @@ import type { OneTimeCredential, TabStatus } from '@/stores/terminal'
 import { exportConnectionsFile } from '@/utils/config'
 import { formatTarget, validateTarget } from '@/utils/target'
 
+const appVersion = __APP_VERSION__
+
 const connections = useConnectionStore()
 const terminals = useTerminalStore()
 
@@ -518,7 +520,7 @@ onBeforeUnmount(() => {
       </main>
     </div>
 
-    <footer class="app-footer">Designed by mingxiaoyu · v0.1.2</footer>
+    <footer class="app-footer">Designed by mingxiaoyu · v{{ appVersion }}</footer>
 
     <div v-if="formOpen" class="overlay" @click.self="closeForm">
       <div
