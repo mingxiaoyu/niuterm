@@ -1,6 +1,6 @@
 # Niuterm 文档
 
-飞牛 fnOS 原生 SSH 终端（Vue 3 + Rust / russh / tokio），当前版本 **v1.0.0**。
+飞牛 fnOS 原生 SSH 终端（Vue 3 + Rust / russh / tokio），当前版本 **v1.0.1**。
 
 [English README](../README.en.md)
 
@@ -32,5 +32,5 @@
 
 ## 版本约定
 
-- 版本号由仓库根目录 [`VERSION`](../VERSION) 控制，当前为 `1.0.0`。
-- 本版本为 Niuterm 首个正式版本 v1.0.0（2026-12-27），已在真机 fnOS 完成端到端验证。
+- 版本号由仓库根目录 [`VERSION`](../VERSION) 控制，当前为 `1.0.1`。
+- 当前版本 v1.0.1（2026-12-28）在首个正式版本 v1.0.0（2026-12-27）基础上修复页脚版本号显示并更新应用描述；v1.0.0 已在真机 fnOS 完成端到端验证。

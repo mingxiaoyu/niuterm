@@ -6,7 +6,7 @@
 
 ## 安装
 
-1. 从 Release 或 `dist/` 获取对应架构的安装包：`Niuterm-1.0.0-x86.fpk`（x86_64）或 `Niuterm-1.0.0-arm.fpk`（ARM64）。
+1. 从 Release 或 `dist/` 获取对应架构的安装包：`Niuterm-1.0.1-x86.fpk`（x86_64）或 `Niuterm-1.0.1-arm.fpk`（ARM64）。
 2. 在 fnOS 应用中心选择手动安装 FPK。
 3. 安装完成后从应用入口打开 Niuterm。应用需要 fnOS 管理员权限通过统一网关访问。
 

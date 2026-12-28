@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-12-28
+
+### Changed
+
+- 页脚版本号改为构建时读取 `VERSION` 文件，不再写死为旧版本号。
+- 更新应用 manifest 描述，补充密码加密存储与用户间隔离说明。
+
 ## [1.0.0] - 2026-12-27
 
 首个正式版本。
@@ -38,3 +45,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 更新 README、CHANGELOG 与 `docs/` 文档以匹配 v1.0.0。
 
 [1.0.0]: https://github.com/mingxiaoyu/niuterm/releases/tag/v1.0.0
+[1.0.1]: https://github.com/mingxiaoyu/niuterm/releases/tag/v1.0.1

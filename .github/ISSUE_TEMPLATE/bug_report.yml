@@ -11,7 +11,7 @@ body:
     id: version
     attributes:
       label: Niuterm 版本
-      placeholder: v1.0.0 / commit hash
+      placeholder: v1.0.1 / commit hash
     validations:
       required: true
   - type: input
