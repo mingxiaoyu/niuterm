@@ -10,6 +10,11 @@ FNPACK_SHA256="${FNPACK_SHA256:-f1c8579c161b4dea79cbe193343a32a52b238a77312c73ad
 
 mkdir -p "$TOOLS"
 
+# Make `fnpack` available to subsequent CI steps (GitHub Actions appends paths from GITHUB_PATH to PATH).
+if [ -n "${GITHUB_PATH:-}" ]; then
+  grep -qxF "$TOOLS" "$GITHUB_PATH" 2>/dev/null || echo "$TOOLS" >> "$GITHUB_PATH"
+fi
+
 if [ -x "$TOOLS/fnpack" ]; then
   if echo "${FNPACK_SHA256}  $TOOLS/fnpack" | sha256sum -c - >/dev/null 2>&1; then
     echo "fnpack already present: $TOOLS/fnpack"
