@@ -4,7 +4,7 @@
 
 [English README](../README.en.md)
 
-![Niuterm 实际界面](screen.png)
+![Niuterm 实际界面](images/main.png)
 
 ## 文档索引
 

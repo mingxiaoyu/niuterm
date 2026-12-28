@@ -6,7 +6,7 @@ Native SSH terminal for fnOS · Vue 3 + Rust/russh/tokio · WebSocket + PTY · D
 
 [简体中文](README.md) | English
 
-![Niuterm interface](docs/screen.png)
+![Niuterm interface](docs/images/main.png)
 
 ## Documentation
 

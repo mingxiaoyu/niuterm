@@ -6,7 +6,7 @@
 
 > Native SSH terminal for fnOS, built with Vue 3, Rust, `russh` and `tokio`.
 
-![Niuterm 实际界面](docs/screen.png)
+![Niuterm 实际界面](docs/images/main.png)
 
 ## 文档
 
