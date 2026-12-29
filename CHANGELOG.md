@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-29
+
+### Added
+
+- 连接列表支持按单台主机清除已保存的 SSH 主机指纹（二次确认）；新增 `POST /api/host-keys/forget`，仅移除目标 `host:port` 的 `known_hosts` 记录并立即生效，下次连接重新走 TOFU 确认流程。
+- 同步更新用户指南、安全模型与架构文档中的主机指纹清除说明。
+
 ## [1.1.0] - 2026-12-29
 
 ### Added
@@ -59,3 +66,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [1.0.0]: https://github.com/mingxiaoyu/niuterm/releases/tag/v1.0.0
 [1.0.1]: https://github.com/mingxiaoyu/niuterm/releases/tag/v1.0.1
 [1.1.0]: https://github.com/mingxiaoyu/niuterm/releases/tag/v1.1.0
+[1.2.0]: https://github.com/mingxiaoyu/niuterm/releases/tag/v1.2.0
