@@ -7,13 +7,23 @@
 #   # zig: https://ziglang.org/download/ (binutils/readelf is used for ELF verification)
 #
 # Usage:
-#   ./scripts/build-linux-musl.sh [x86|arm|all]
+#   ./scripts/build-linux-musl.sh [x86|arm|all] [--no-password-save]
 # Environment:
-#   ZIG   path to the zig binary (default: zig on PATH)
+#   ZIG                          path to the zig binary (default: zig on PATH)
+#   NIUTERM_DISABLE_PASSWORD_SAVE=1  compile without saved-password support
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-TARGET_ARCH="${1:-all}"
+TARGET_ARCH="all"
+DISABLE_PASSWORD_SAVE="${NIUTERM_DISABLE_PASSWORD_SAVE:-0}"
+for arg in "$@"; do
+  case "$arg" in
+    x86|arm|all) TARGET_ARCH="$arg" ;;
+    --no-password-save) DISABLE_PASSWORD_SAVE=1 ;;
+    *) echo "usage: $0 [x86|arm|all] [--no-password-save]" >&2; exit 1 ;;
+  esac
+done
+export NIUTERM_DISABLE_PASSWORD_SAVE="$DISABLE_PASSWORD_SAVE"
 ZIG="${ZIG:-$(command -v zig || true)}"
 if [ -z "$ZIG" ] || [ ! -x "$ZIG" ]; then
   echo "zig not found; install zig and set ZIG=/path/to/zig" >&2
@@ -61,8 +71,12 @@ build_one() {
     arm) target="aarch64-unknown-linux-musl" ;;
     *) echo "unknown arch: $arch (expected x86, arm or all)" >&2; exit 1 ;;
   esac
-  echo "==> cargo build --release --target $target"
-  (cd "$ROOT" && cargo build --release --target "$target")
+  local cargo_args=(build --release --target "$target")
+  if [ "$DISABLE_PASSWORD_SAVE" = "1" ]; then
+    cargo_args+=(--no-default-features)
+  fi
+  echo "==> cargo ${cargo_args[*]}"
+  (cd "$ROOT" && cargo "${cargo_args[@]}")
   local bin="$ROOT/target/$target/release/niuterm"
   bash "$ROOT/scripts/check-elf.sh" "$platform" "$bin"
   ls -lh "$bin"

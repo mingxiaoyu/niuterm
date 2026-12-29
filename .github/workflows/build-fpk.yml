@@ -35,17 +35,31 @@ jobs:
         run: npx prettier . --check
 
   build:
-    name: Build FPK (${{ matrix.arch }})
+    name: Build FPK (${{ matrix.arch }}, ${{ matrix.variant }})
     needs: format
     runs-on: ubuntu-latest
+    env:
+      NIUTERM_DISABLE_PASSWORD_SAVE: ${{ matrix.disable_password_save }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - arch: x86
             target: x86_64-unknown-linux-musl
+            variant: standard
+            disable_password_save: '0'
+          - arch: x86
+            target: x86_64-unknown-linux-musl
+            variant: no-password-save
+            disable_password_save: '1'
           - arch: arm
             target: aarch64-unknown-linux-musl
+            variant: standard
+            disable_password_save: '0'
+          - arch: arm
+            target: aarch64-unknown-linux-musl
+            variant: no-password-save
+            disable_password_save: '1'
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -97,7 +111,7 @@ jobs:
         run: ./scripts/build-fpk.sh ${{ matrix.arch }}
       - uses: actions/upload-artifact@v7
         with:
-          name: fpk-${{ matrix.arch }}
+          name: fpk-${{ matrix.arch }}-${{ matrix.variant }}
           path: dist/
 
   release:

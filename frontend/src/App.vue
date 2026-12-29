@@ -14,6 +14,7 @@ import { exportConnectionsFile } from '@/utils/config'
 import { formatTarget, validateTarget } from '@/utils/target'
 
 const appVersion = __APP_VERSION__
+const passwordSaveEnabled = __PASSWORD_SAVE_ENABLED__
 
 const connections = useConnectionStore()
 const terminals = useTerminalStore()
@@ -42,16 +43,20 @@ let messageTimer: number | undefined
 
 const formValidation = computed(() => validateTarget(host.value, Number(port.value), username.value))
 
+const canSaveCredential = computed(() => passwordSaveEnabled || authMethod.value === 'key')
+
 const editingConnection = computed(() => (editingId.value ? connections.findById(editingId.value) : undefined))
 
 const hasSavedCredential = computed(() => {
   const current = editingConnection.value
   if (!current) return false
-  return authMethod.value === 'key' ? current.hasPrivateKey : current.hasPassword
+  return authMethod.value === 'key' ? current.hasPrivateKey : passwordSaveEnabled && current.hasPassword
 })
 
 const passwordPlaceholder = computed(() =>
-  editingConnection.value?.hasPassword ? t('app.passwordSavedPlaceholder') : t('app.passwordPlaceholder'),
+  passwordSaveEnabled && editingConnection.value?.hasPassword
+    ? t('app.passwordSavedPlaceholder')
+    : t('app.passwordPlaceholder'),
 )
 
 const privateKeyPlaceholder = computed(() =>
@@ -127,7 +132,7 @@ function resetForm(): void {
   password.value = ''
   privateKey.value = ''
   keyPassphrase.value = ''
-  saveCredential.value = true
+  saveCredential.value = passwordSaveEnabled
   clearCredential.value = false
   editingId.value = null
   formError.value = ''
@@ -144,7 +149,7 @@ function startEdit(connection: ConnectionConfig): void {
   password.value = ''
   privateKey.value = ''
   keyPassphrase.value = ''
-  saveCredential.value = true
+  saveCredential.value = canSaveCredential.value
   clearCredential.value = false
   formError.value = ''
   formMessage.value = ''
@@ -186,7 +191,7 @@ function buildInput(): ConnectionInput {
     password: authMethod.value === 'password' ? password.value : undefined,
     privateKey: authMethod.value === 'key' ? privateKey.value : undefined,
     keyPassphrase: authMethod.value === 'key' ? keyPassphrase.value : undefined,
-    saveCredential: saveCredential.value,
+    saveCredential: canSaveCredential.value ? saveCredential.value : false,
     clearCredential: clearCredential.value,
   }
 }
@@ -204,7 +209,7 @@ function formCredential(): OneTimeCredential | undefined {
 }
 
 function oneTimeCredential(): OneTimeCredential | undefined {
-  if (saveCredential.value) return undefined
+  if (canSaveCredential.value && saveCredential.value) return undefined
   return formCredential()
 }
 
@@ -282,7 +287,7 @@ async function submitSave(): Promise<void> {
     return
   }
   const typedSecret = authMethod.value === 'password' ? password.value.length > 0 : privateKey.value.trim().length > 0
-  const savingSecret = typedSecret && saveCredential.value && !clearCredential.value
+  const savingSecret = typedSecret && canSaveCredential.value && saveCredential.value && !clearCredential.value
   const clearing = clearCredential.value
   if (editingId.value) {
     const updated = await connections.update(editingId.value, buildInput())
@@ -391,6 +396,7 @@ watch(authMethod, () => {
   password.value = ''
   privateKey.value = ''
   keyPassphrase.value = ''
+  saveCredential.value = canSaveCredential.value
   clearCredential.value = false
 })
 
@@ -627,12 +633,16 @@ onBeforeUnmount(() => {
               </div>
             </template>
             <div class="full credential-options">
-              <label class="chk">
+              <label v-if="canSaveCredential" class="chk">
                 <input v-model="saveCredential" type="checkbox" />
                 {{ t('app.saveCredential') }}
               </label>
+              <span v-else class="credential-hint">{{ t('app.passwordSaveDisabled') }}</span>
               <label
-                v-if="editingId && (editingConnection?.hasPassword || editingConnection?.hasPrivateKey)"
+                v-if="
+                  editingId &&
+                  ((passwordSaveEnabled && editingConnection?.hasPassword) || editingConnection?.hasPrivateKey)
+                "
                 class="chk"
               >
                 <input v-model="clearCredential" type="checkbox" @change="onClearCredentialChange" />
@@ -1065,6 +1075,10 @@ label.f {
 }
 .chk input {
   width: auto;
+}
+.credential-hint {
+  font-size: 12px;
+  color: var(--muted);
 }
 .saved-tag {
   border: 1px solid var(--accent);

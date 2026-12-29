@@ -20,6 +20,10 @@ pub const MAX_CONNECTIONS: usize = 30;
 const MAX_ID_LEN: usize = 64;
 const MAX_NAME_LEN: usize = 64;
 
+/// Build-time switch for saving SSH passwords. Private keys and passphrases
+/// remain savable when this is disabled; one-time session passwords still work.
+pub const PASSWORD_SAVE_ENABLED: bool = cfg!(feature = "password-save");
+
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Saved connection metadata and authentication selection. Mirrors
@@ -254,14 +258,21 @@ fn sanitize_connections(input: Vec<SavedConnection>) -> Result<Vec<SanitizedConn
             CredentialAction::Clear
         } else {
             match raw.auth_method {
-                AuthMethod::Password => match raw.password.as_deref() {
-                    Some(password) if !password.is_empty() => {
-                        CredentialAction::Set(Credential::Password {
-                            password: password.to_owned(),
-                        })
+                AuthMethod::Password => {
+                    if !PASSWORD_SAVE_ENABLED {
+                        // Never persist (or keep) password credentials in this build.
+                        CredentialAction::Clear
+                    } else {
+                        match raw.password.as_deref() {
+                            Some(password) if !password.is_empty() => {
+                                CredentialAction::Set(Credential::Password {
+                                    password: password.to_owned(),
+                                })
+                            }
+                            _ => CredentialAction::Keep,
+                        }
                     }
-                    _ => CredentialAction::Keep,
-                },
+                }
                 AuthMethod::Key => match raw
                     .private_key
                     .as_deref()
@@ -382,6 +393,17 @@ impl ConnectionStore {
         for user_secrets in secrets.values_mut() {
             user_secrets
                 .retain(|_, secret| !secret.ciphertext.is_empty() && !secret.nonce.is_empty());
+            if !PASSWORD_SAVE_ENABLED {
+                // Drop password credentials persisted by a password-saving build.
+                user_secrets.retain(|_, secret| matches!(secret.kind, SecretKind::PrivateKey));
+            }
+        }
+        if !PASSWORD_SAVE_ENABLED {
+            for items in users.values_mut() {
+                for item in items {
+                    item.has_password = false;
+                }
+            }
         }
 
         Self {
@@ -720,6 +742,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "password-save")]
     fn accepts_secret_fields_as_input_but_never_returns_them() {
         let json = r#"[{"id":"a","name":"n","host":"nas.lan","port":22,"username":"root","password":"secret","privateKey":"key-material"}]"#;
         let items: Vec<SavedConnection> = serde_json::from_str(json).unwrap();
@@ -736,6 +759,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(feature = "password-save")]
     async fn persists_encrypted_password_and_reloads() {
         let dir = tempfile::tempdir().unwrap();
         let conf = tempfile::tempdir().unwrap();
@@ -791,6 +815,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(feature = "password-save")]
     async fn migrates_legacy_data_dir_key_to_config_dir() {
         let data = tempfile::tempdir().unwrap();
         let conf = tempfile::tempdir().unwrap();
@@ -853,6 +878,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(feature = "password-save")]
     async fn switching_auth_method_drops_incompatible_credential() {
         let dir = tempfile::tempdir().unwrap();
         let conf = tempfile::tempdir().unwrap();
@@ -888,6 +914,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(feature = "password-save")]
     async fn isolates_same_connection_id_between_users() {
         let dir = tempfile::tempdir().unwrap();
         let conf = tempfile::tempdir().unwrap();
@@ -911,6 +938,37 @@ mod tests {
             store.credential(1001, "same-id").await,
             Some(Credential::Password {
                 password: "second-password".to_owned()
+            })
+        );
+    }
+
+    #[tokio::test]
+    #[cfg(not(feature = "password-save"))]
+    async fn disables_password_saving_but_keeps_private_key_saving() {
+        let dir = tempfile::tempdir().unwrap();
+        let conf = tempfile::tempdir().unwrap();
+        let store = ConnectionStore::new(dir.path(), conf.path());
+
+        let mut password_item = sample("password", "nas.lan");
+        password_item.password = Some("never-save-me".to_owned());
+        let saved = store.replace(1000, vec![password_item]).await.unwrap();
+        assert!(!saved[0].has_password);
+        assert_eq!(store.credential(1000, "password").await, None);
+        let secrets_file = std::fs::read_to_string(dir.path().join("credentials.json")).unwrap();
+        assert!(!secrets_file.contains("never-save-me"));
+
+        let mut key_item = sample("key", "nas2.lan");
+        key_item.auth_method = AuthMethod::Key;
+        key_item.private_key =
+            Some("-----BEGIN PRIVATE KEY-----\nkey-data\n-----END PRIVATE KEY-----".to_owned());
+        let saved = store.replace(1001, vec![key_item]).await.unwrap();
+        assert!(saved[0].has_private_key);
+        assert_eq!(
+            store.credential(1001, "key").await,
+            Some(Credential::PrivateKey {
+                private_key: "-----BEGIN PRIVATE KEY-----\nkey-data\n-----END PRIVATE KEY-----"
+                    .to_owned(),
+                passphrase: None,
             })
         );
     }

@@ -9,6 +9,12 @@ readme = "README.md"
 keywords = ["fnos", "ssh", "terminal", "russh", "tokio"]
 categories = ["command-line-utilities", "network-programming"]
 
+[features]
+default = ["password-save"]
+# Allow saving SSH passwords on the server. Disable with --no-default-features
+# for builds that must not offer a remember-password feature.
+password-save = []
+
 [dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "signal", "fs"] }
 axum = { version = "0.8", features = ["ws", "macros"] }

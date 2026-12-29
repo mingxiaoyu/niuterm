@@ -4,12 +4,16 @@
 # package file permissions.
 #
 # Usage:
-#   scripts-win\build-fpk.ps1 [-SkipFrontend]
+#   scripts-win\build-fpk.ps1
+# Builds both variants (password-save and no-password-save).
 # Environment:
 #   PKG_VERSION        override version (default: VERSION file)
 #   FNPACK_KEY / FNPACK_CERT  sign when both set, otherwise --nosign
-# Output: dist\Niuterm-<version>-x86.fpk and dist\SHA256SUMS
-param([switch]$SkipFrontend)
+# Output:
+#   dist\Niuterm-<version>-x86-password-save.fpk
+#   dist\Niuterm-<version>-x86.fpk
+#   dist\SHA256SUMS
+param()
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -242,64 +246,78 @@ if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$') {
 }
 Ensure-Tools
 Write-Host "==> Niuterm package version $version (x86)"
+$npm = (Get-Command npm.cmd -ErrorAction SilentlyContinue).Source
+if (-not $npm) { $npm = (Get-Command npm -ErrorAction Stop).Source }
+$variants = @(
+    [pscustomobject]@{ Key = 'password-save'; DisablePasswordSave = $false; Suffix = '-password-save' }
+    [pscustomobject]@{ Key = 'no-password-save'; DisablePasswordSave = $true; Suffix = '' }
+)
+$sums = @()
 
-# --- 2. frontend ------------------------------------------------------------
-if (-not $SkipFrontend) {
+foreach ($variant in $variants) {
+    $disablePasswordSave = [bool]$variant.DisablePasswordSave
+    $env:NIUTERM_DISABLE_PASSWORD_SAVE = if ($disablePasswordSave) { '1' } else { '0' }
+    Write-Host "==> Building variant: $($variant.Key)"
+
+    # --- 2. frontend --------------------------------------------------------
     Write-Host '==> Building frontend (frontend\dist)'
-    $npm = (Get-Command npm.cmd -ErrorAction SilentlyContinue).Source
-    if (-not $npm) { $npm = (Get-Command npm -ErrorAction Stop).Source }
     if (-not (Test-Path -LiteralPath (Join-Path $frontendDir 'node_modules') -PathType Container)) {
         Invoke-Native $npm @('ci') $frontendDir
     }
     Invoke-Native $npm @('run', 'build') $frontendDir
+    if (-not (Test-Path -LiteralPath (Join-Path $frontendDir 'dist\index.html') -PathType Leaf)) {
+        throw 'ERROR: frontend build missing frontend\dist\index.html'
+    }
+
+    # --- 3. Rust static x86_64 musl binary ----------------------------------
+    Write-Host "==> cargo zigbuild --release --target $target"
+    $env:CARGO_ZIGBUILD_ZIG_PATH = $script:zig
+    $cargoArgs = @('zigbuild', '--release', '--target', $target)
+    if ($disablePasswordSave) { $cargoArgs += '--no-default-features' }
+    Invoke-Native $script:cargoZigbuild $cargoArgs $root
+    $bin = Join-Path $root "target\$target\release\niuterm"
+    Test-ElfX86Static $bin
+    Write-Host ("OK: {0} (x86_64, static, {1:N0} bytes)" -f $bin, (Get-Item -LiteralPath $bin).Length)
+
+    # --- 4. stage fnOS package ----------------------------------------------
+    Write-Host "==> Staging fnOS package: $staging"
+    if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force }
+    New-Item -ItemType Directory -Path $staging -Force | Out-Null
+    Copy-DirectoryContents $pkgDir $staging
+    $gitkeep = Join-Path $staging 'wizard\.gitkeep'
+    if (Test-Path -LiteralPath $gitkeep) { Remove-Item -LiteralPath $gitkeep -Force }
+    New-Item -ItemType Directory -Path (Join-Path $staging 'app\bin') -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $staging 'app\ui') -Force | Out-Null
+    Copy-Item -LiteralPath $bin -Destination (Join-Path $staging 'app\bin\niuterm') -Force
+    Copy-DirectoryContents (Join-Path $frontendDir 'dist') (Join-Path $staging 'app\ui')
+    Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination $staging -Force
+    Copy-Item -LiteralPath (Join-Path $root 'NOTICE') -Destination $staging -Force
+
+    $manifest = Join-Path $staging 'manifest'
+    $text = [System.IO.File]::ReadAllText($manifest)
+    $text = [regex]::Replace($text, '(?m)^platform[ \t]*=.*$', 'platform      = x86')
+    $text = [regex]::Replace($text, '(?m)^version[ \t]*=.*$', "version      = $version")
+    [System.IO.File]::WriteAllText($manifest, $text, $utf8NoBom)
+
+    # --- 5. fnpack + permissions repair -------------------------------------
+    $fnpackArgs = @('build', '--nosign')
+    if ($env:FNPACK_KEY -and $env:FNPACK_CERT) { $fnpackArgs = @('build', '--key', $env:FNPACK_KEY, '--cert', $env:FNPACK_CERT) }
+    Write-Host "==> Invoking fnpack: $($script:fnpack) build"
+    Invoke-Native $script:fnpack $fnpackArgs $staging
+    $generated = Get-ChildItem -LiteralPath $staging -Filter '*.fpk' -File -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $generated) { throw 'ERROR: fnpack produced no .fpk file' }
+    if (-not (Test-Path -LiteralPath $distDir)) { New-Item -ItemType Directory -Path $distDir -Force | Out-Null }
+    $outPath = Join-Path $distDir "Niuterm-$version-x86$($variant.Suffix).fpk"
+    Move-Item -LiteralPath $generated.FullName -Destination $outPath -Force
+    Repair-FpkPermissions $outPath
+
+    $hash = Get-Sha256Lower $outPath
+    $sums += ("{0}  {1}" -f $hash, (Split-Path -Leaf $outPath))
+    Write-Host '==> SHA256'
+    Write-Host ("{0}  {1}" -f $hash, (Split-Path -Leaf $outPath))
+    Write-Host "==> Done: $outPath"
 }
-if (-not (Test-Path -LiteralPath (Join-Path $frontendDir 'dist\index.html') -PathType Leaf)) {
-    throw 'ERROR: frontend build missing frontend\dist\index.html'
-}
 
-# --- 3. Rust static x86_64 musl binary --------------------------------------
-Write-Host "==> cargo zigbuild --release --target $target"
-$env:CARGO_ZIGBUILD_ZIG_PATH = $script:zig
-Invoke-Native $script:cargoZigbuild @('zigbuild', '--release', '--target', $target) $root
-$bin = Join-Path $root "target\$target\release\niuterm"
-Test-ElfX86Static $bin
-Write-Host ("OK: {0} (x86_64, static, {1:N0} bytes)" -f $bin, (Get-Item -LiteralPath $bin).Length)
-
-# --- 4. stage fnOS package --------------------------------------------------
-Write-Host "==> Staging fnOS package: $staging"
-if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force }
-New-Item -ItemType Directory -Path $staging -Force | Out-Null
-Copy-DirectoryContents $pkgDir $staging
-$gitkeep = Join-Path $staging 'wizard\.gitkeep'
-if (Test-Path -LiteralPath $gitkeep) { Remove-Item -LiteralPath $gitkeep -Force }
-New-Item -ItemType Directory -Path (Join-Path $staging 'app\bin') -Force | Out-Null
-New-Item -ItemType Directory -Path (Join-Path $staging 'app\ui') -Force | Out-Null
-Copy-Item -LiteralPath $bin -Destination (Join-Path $staging 'app\bin\niuterm') -Force
-Copy-DirectoryContents (Join-Path $frontendDir 'dist') (Join-Path $staging 'app\ui')
-Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination $staging -Force
-Copy-Item -LiteralPath (Join-Path $root 'NOTICE') -Destination $staging -Force
-
-$manifest = Join-Path $staging 'manifest'
-$text = [System.IO.File]::ReadAllText($manifest)
-$text = [regex]::Replace($text, '(?m)^platform[ \t]*=.*$', 'platform      = x86')
-$text = [regex]::Replace($text, '(?m)^version[ \t]*=.*$', "version      = $version")
-[System.IO.File]::WriteAllText($manifest, $text, $utf8NoBom)
-
-# --- 5. fnpack + permissions repair + SHA256 --------------------------------
-$fnpackArgs = @('build', '--nosign')
-if ($env:FNPACK_KEY -and $env:FNPACK_CERT) { $fnpackArgs = @('build', '--key', $env:FNPACK_KEY, '--cert', $env:FNPACK_CERT) }
-Write-Host "==> Invoking fnpack: $($script:fnpack) build"
-Invoke-Native $script:fnpack $fnpackArgs $staging
-$generated = Get-ChildItem -LiteralPath $staging -Filter '*.fpk' -File -ErrorAction SilentlyContinue | Select-Object -First 1
-if (-not $generated) { throw 'ERROR: fnpack produced no .fpk file' }
-if (-not (Test-Path -LiteralPath $distDir)) { New-Item -ItemType Directory -Path $distDir -Force | Out-Null }
-$outPath = Join-Path $distDir "Niuterm-$version-x86.fpk"
-Move-Item -LiteralPath $generated.FullName -Destination $outPath -Force
-Repair-FpkPermissions $outPath
-
-$hash = Get-Sha256Lower $outPath
 $sumsPath = Join-Path $distDir 'SHA256SUMS'
-[System.IO.File]::WriteAllText($sumsPath, ("{0}  {1}`n" -f $hash, (Split-Path -Leaf $outPath)), $utf8NoBom)
-Write-Host '==> SHA256'
-Write-Host ("{0}  {1}" -f $hash, (Split-Path -Leaf $outPath))
-Write-Host "==> Done: $outPath"
+[System.IO.File]::WriteAllText($sumsPath, (($sums -join "`n") + "`n"), $utf8NoBom)
+Write-Host "==> SHA256SUMS: $sumsPath"

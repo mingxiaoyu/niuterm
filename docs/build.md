@@ -61,8 +61,8 @@ FNPACK=/path/to/fnpack ./scripts/build-fpk.sh arm
 说明：
 
 - `scripts/download-fnpack.sh` 可下载官方 fnpack 1.3.4 到 `.tools/fnpack` 并校验 SHA256。
-- `scripts/build-linux-musl.sh [x86|arm|all]` 使用 `zig cc` 包装器交叉编译并调用 `scripts/check-elf.sh` 校验 ELF 架构与静态链接。
-- `scripts/build-fpk.sh [x86|arm|all]` 构建前端、校验二进制、暂存 `niuterm/`、写入版本与平台、调用 `fnpack`、输出 `dist/Niuterm-<version>-<platform>.fpk` 与 `dist/SHA256SUMS`。
+- `scripts/build-linux-musl.sh [x86|arm|all] [--no-password-save]` 使用 `zig cc` 包装器交叉编译并调用 `scripts/check-elf.sh` 校验 ELF 架构与静态链接。传入 `--no-password-save` 或设置 `NIUTERM_DISABLE_PASSWORD_SAVE=1` 时传递 `cargo --no-default-features`，编译禁用保存密码的版本；私钥与口令仍可加密保存。
+- `scripts/build-fpk.sh [x86|arm|all] [--no-password-save]` 构建前端、校验二进制、暂存 `niuterm/`、写入版本与平台、调用 `fnpack`、输出 `dist/Niuterm-<version>-<platform>-password-save.fpk`（禁用保存密码时为 `Niuterm-<version>-<platform>.fpk`）与 `dist/SHA256SUMS`。禁用保存密码的版本需同时以相同模式编译二进制与前端。
 - `scripts/sync-version.sh [版本] [manifest] [x86|arm]` 把版本与平台写入 manifest（`build-fpk.sh` 在暂存目录中自动调用）。
 - 版本由 `VERSION`（`x.y.z` 或 `x.y.z-r`）控制，可用 `PKG_VERSION` 覆盖。
 
@@ -70,10 +70,9 @@ FNPACK=/path/to/fnpack ./scripts/build-fpk.sh arm
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts-win\build-fpk.ps1
-# 已构建前端时可加 -SkipFrontend
 ```
 
-产物：`dist\Niuterm-<version>-x86.fpk` 与 `dist\SHA256SUMS`。可通过 `PKG_VERSION`、`ZIG`、`CARGO_ZIGBUILD`、`FNPACK`、`FNPACK_KEY` / `FNPACK_CERT` 环境变量覆盖默认值。
+一次构建两个版本的 x86 产物：`dist\Niuterm-<version>-x86-password-save.fpk`（可保存密码）与 `dist\Niuterm-<version>-x86.fpk`（禁用保存密码，私钥仍可保存），校验和写入 `dist\SHA256SUMS`。可通过 `PKG_VERSION`、`ZIG`、`CARGO_ZIGBUILD`、`FNPACK`、`FNPACK_KEY` / `FNPACK_CERT` 环境变量覆盖默认值。
 
 ### 签名
 
@@ -106,7 +105,7 @@ tests/accept_lifecycle.sh dist/Niuterm-1.0.1-x86.fpk x86
 ## CI / CD
 
 - `.github/workflows/ci.yml`：push 到 `main` 与 PR 时执行 Rust format / clippy / test，以及根目录 Prettier 检查、前端 type-check 与 build。
-- `.github/workflows/build-fpk.yml`：在 `VERSION` 变更推送、`v*` 标签或手动触发时执行格式检查，并构建 x86 / arm 双架构 FPK，上传 `dist/` 为构件的 artifact。构建环境安装固定版本 zig 0.14.1 并校验 SHA256。若配置了 `FNPACK_KEY_B64` 与 `FNPACK_CERT_B64` Secrets，则自动解码并使用开发者证书签名，否则输出 warning 并生成未签名调试包。
+- `.github/workflows/build-fpk.yml`：在 `VERSION` 变更推送、`v*` 标签或手动触发时执行格式检查，并构建 x86 / arm 双架构的标准版与禁用保存密码版（4 个 FPK），上传 `dist/` 为构件的 artifact。禁用保存密码版通过 `NIUTERM_DISABLE_PASSWORD_SAVE=1` 同步作用于前端与后端（`cargo --no-default-features`），文件名不带后缀；可保存密码版带 `-password-save` 后缀。构建环境安装固定版本 zig 0.14.1 并校验 SHA256。若配置了 `FNPACK_KEY_B64` 与 `FNPACK_CERT_B64` Secrets，则自动解码并使用开发者证书签名，否则输出 warning 并生成未签名调试包。
 - `.github/dependabot.yml`：每周检查 cargo、npm（`/frontend`）与 GitHub Actions 更新。
 
 ## fnOS 生命周期脚本

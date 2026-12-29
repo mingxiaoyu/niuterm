@@ -1,17 +1,27 @@
 #!/usr/bin/env bash
 # Assemble the fnOS app package and invoke fnpack 1.3.4 (Linux build hosts only).
 # Usage:
-#   ./scripts/build-fpk.sh [x86|arm|all]
+#   ./scripts/build-fpk.sh [x86|arm|all] [--no-password-save]
 # Environment:
 #   PKG_VERSION        package version x.y.z or x.y.z-r (default: VERSION file)
 #   FNPACK             path to fnpack binary (default: fnpack on PATH, .tools/fnpack)
 #   FNPACK_KEY / FNPACK_CERT  sign when both are set, otherwise --nosign
 #   NIUTERM_BIN        path to the compiled Linux binary (default: target/<rust-target>/release/niuterm)
-# Output: dist/Niuterm-<version>-<platform>.fpk and dist/SHA256SUMS
+#   NIUTERM_DISABLE_PASSWORD_SAVE=1  no saved-password UI/backend (default name without suffix)
+# Output: dist/Niuterm-<version>-<platform>[-password-save].fpk and dist/SHA256SUMS
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ARCH="${1:-x86}"
+ARCH="x86"
+DISABLE_PASSWORD_SAVE="${NIUTERM_DISABLE_PASSWORD_SAVE:-0}"
+for arg in "$@"; do
+  case "$arg" in
+    x86|arm|arm64|aarch64|all) ARCH="$arg" ;;
+    --no-password-save) DISABLE_PASSWORD_SAVE=1 ;;
+    *) echo "usage: $0 [x86|arm|all] [--no-password-save]" >&2; exit 1 ;;
+  esac
+done
+export NIUTERM_DISABLE_PASSWORD_SAVE="$DISABLE_PASSWORD_SAVE"
 BUILD="$ROOT/build"
 DIST="$ROOT/dist"
 PKG_DIR="$ROOT/niuterm"
@@ -82,7 +92,10 @@ cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$STAGING/"
 bash "$ROOT/scripts/sync-version.sh" "$VERSION" "$STAGING/manifest" "$PLATFORM"
 chmod +x "$STAGING/cmd/"* "$STAGING/app/bin/niuterm"
 
-OUT_NAME="Niuterm-${VERSION}-${PLATFORM}.fpk"
+OUT_NAME="Niuterm-${VERSION}-${PLATFORM}-password-save.fpk"
+if [ "$DISABLE_PASSWORD_SAVE" = "1" ]; then
+  OUT_NAME="Niuterm-${VERSION}-${PLATFORM}.fpk"
+fi
 
 echo "==> Invoking fnpack: $FNPACK build (in $STAGING)"
 SIGN_ARGS=(--nosign)
