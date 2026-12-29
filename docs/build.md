@@ -82,7 +82,7 @@ GitHub Actions 可通过仓库 Secrets 自动签名：在 `Settings → Secrets 
 
 ## 版本管理
 
-当前版本 **1.0.1**，版本号分布在：
+当前版本 **1.1.0**，版本号分布在：
 
 - `VERSION`
 - `Cargo.toml`、`Cargo.lock`（`niuterm` 包）
@@ -97,7 +97,7 @@ GitHub Actions 可通过仓库 Secrets 自动签名：在 `Settings → Secrets 
 `tests/accept_lifecycle.sh` 在临时目录模拟 fnOS 解包与安装流程：
 
 ```bash
-tests/accept_lifecycle.sh dist/Niuterm-1.0.1-x86.fpk x86
+tests/accept_lifecycle.sh dist/Niuterm-1.1.0-x86.fpk x86
 ```
 
 验证内容：FPK 解包与 `cmd/` 可执行、install / upgrade / uninstall 脚本流程、Socket 权限、HTTP 健康检查、经 Unix Socket 访问静态 `index.html` 与带前缀 API、一次性 token 的 WebSocket 升级、单进程运行、卸载时保留或删除数据。需要 bash 与支持 `--unix-socket` 的 curl。
@@ -124,7 +124,7 @@ tests/accept_lifecycle.sh dist/Niuterm-1.0.1-x86.fpk x86
 
 ## 发布检查清单
 
-1. 更新所有版本号文件为 `1.0.1`，补充 `CHANGELOG.md`。
+1. 更新所有版本号文件为 `1.1.0`，补充 `CHANGELOG.md`。
 2. 运行 `./scripts/check.sh` 与 `cargo test --all-targets`。
 3. 构建 x86 / arm 静态二进制与 FPK，生成并核对 `dist/SHA256SUMS`。
 4. 运行 `tests/accept_lifecycle.sh` 验证安装 / 升级 / 卸载与数据保留。

@@ -36,7 +36,7 @@
 
 ## 状态
 
-当前为 **1.0.1**（在首个正式版本 v1.0.0 基础上修复页脚版本号显示并更新应用描述）：网关鉴权、TOFU 主机指纹、密码 / SSH 密钥 / 键盘交互认证、凭据加密保存、russh PTY + Shell 通道、WebSocket 双向桥接、令牌桶限流与租约/超时治理、Vue 3 多标签终端与连接管理、多语言与浅深色主题、静态资源经 Unix Socket 托管、x86_64 / aarch64 静态 musl 二进制与双架构 FPK，以及 Linux / Windows 打包脚本。已在真机 fnOS 完成端到端验证，包括网关鉴权、SSH 密码与公钥认证、静态托管、安装/升级/重装/卸载脚本流程（卸载支持保留或删除数据）；WSL 本地 sshd 链路与生命周期验收同样通过。当前生成的是 `fnpack` 1.3.4 格式的 FPK，正式公开分发前需使用开发者证书签名。完整文档见 [docs/README.md](docs/README.md)，版本变更见 [CHANGELOG.md](CHANGELOG.md)。
+当前为 **1.1.0**（新增禁用保存密码构建开关与双版本 FPK 打包）：网关鉴权、TOFU 主机指纹、密码 / SSH 密钥 / 键盘交互认证、凭据加密保存、russh PTY + Shell 通道、WebSocket 双向桥接、令牌桶限流与租约/超时治理、Vue 3 多标签终端与连接管理、多语言与浅深色主题、静态资源经 Unix Socket 托管、x86_64 / aarch64 静态 musl 二进制与双架构 FPK，以及 Linux / Windows 打包脚本。已在真机 fnOS 完成端到端验证，包括网关鉴权、SSH 密码与公钥认证、静态托管、安装/升级/重装/卸载脚本流程（卸载支持保留或删除数据）；WSL 本地 sshd 链路与生命周期验收同样通过。当前生成的是 `fnpack` 1.3.4 格式的 FPK，正式公开分发前需使用开发者证书签名。完整文档见 [docs/README.md](docs/README.md)，版本变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 目录结构
 

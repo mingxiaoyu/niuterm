@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-29
+
+### Added
+
+- 新增 Cargo feature `password-save`（默认启用）；可通过 `--no-default-features`、`NIUTERM_DISABLE_PASSWORD_SAVE=1` 或 `--no-password-save` 构建禁用保存 SSH 密码的版本。该版本加载时清除已有密码凭据，前端隐藏密码保存选项与已保存密码标记；SSH 私钥及口令仍可加密保存，一次性密码连接不受影响。
+- Linux / Windows 打包脚本与 GitHub Actions 同时产出可保存密码版（`Niuterm-<version>-<platform>-password-save.fpk`）与禁用保存密码版（`Niuterm-<version>-<platform>.fpk`），CI 共构建 x86 / arm 4 个 FPK。
+- 更新应用 manifest 描述，说明密码与私钥保存策略。
+
+### Fixed
+
+- `scripts/download-fnpack.sh` 将 fnpack 暴露到 `PATH`，修复签名步骤找不到 fnpack。
+
 ## [1.0.1] - 2026-12-28
 
 ### Changed
@@ -46,3 +58,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 [1.0.0]: https://github.com/mingxiaoyu/niuterm/releases/tag/v1.0.0
 [1.0.1]: https://github.com/mingxiaoyu/niuterm/releases/tag/v1.0.1
+[1.1.0]: https://github.com/mingxiaoyu/niuterm/releases/tag/v1.1.0
