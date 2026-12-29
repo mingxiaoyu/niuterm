@@ -20,7 +20,7 @@ use axum::http::Request;
 use axum::http::{StatusCode, Uri, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 #[cfg(unix)]
@@ -154,6 +154,7 @@ pub fn router(cfg: Arc<Config>) -> Router {
             "/api/connections",
             get(get_connections).put(put_connections),
         )
+        .route("/api/host-keys/forget", post(forget_host_key))
         .route("/ws", get(ws_handler))
         .fallback(serve_ui)
         .with_state(state.clone());
@@ -220,6 +221,56 @@ async fn put_connections(
             StatusCode::BAD_REQUEST,
             [(header::CACHE_CONTROL, "no-store")],
             err,
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct ForgetHostKeyPayload {
+    host: String,
+    port: u32,
+}
+
+#[derive(Serialize)]
+struct ForgetHostKeyResponse {
+    target: String,
+    cleared: bool,
+}
+
+fn bad_request(message: impl Into<String>) -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        [(header::CACHE_CONTROL, "no-store")],
+        message.into(),
+    )
+        .into_response()
+}
+
+async fn forget_host_key(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthenticatedUser>,
+    Json(payload): Json<ForgetHostKeyPayload>,
+) -> Response {
+    let Ok(port) = u16::try_from(payload.port) else {
+        return bad_request("invalid port");
+    };
+    let (host, port, _) = match protocol::validate_target(&payload.host, port, "validate") {
+        Ok(target) => target,
+        Err(err) => return bad_request(err.to_string()),
+    };
+    let target = format!("{host}:{port}");
+    match state.known_hosts.forget(&target) {
+        Ok(cleared) => {
+            if cleared {
+                state.record(user.0, None, format!("host key cleared for {target}"));
+            }
+            json_no_store(ForgetHostKeyResponse { target, cleared })
+        }
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            [(header::CACHE_CONTROL, "no-store")],
+            format!("known_hosts storage error: {err}"),
         )
             .into_response(),
     }
@@ -942,8 +993,13 @@ pub async fn serve_connection(
 
 #[cfg(test)]
 mod tests {
-    use super::{AppState, query_param, strip_base_path};
+    use super::{AppState, ForgetHostKeyPayload, forget_host_key, query_param, strip_base_path};
+    use crate::auth::AuthenticatedUser;
     use crate::config::Config;
+    use crate::ssh::HostKeyStatus;
+    use axum::Json;
+    use axum::extract::{Extension, State};
+    use axum::http::StatusCode;
     use clap::Parser;
     use std::sync::Arc;
 
@@ -975,6 +1031,58 @@ mod tests {
         assert_eq!(state.take_ws_token(&token).await, Some(1000));
         assert_eq!(state.take_ws_token(&token).await, None);
         assert_eq!(state.take_ws_token("not-a-token").await, None);
+    }
+
+    #[tokio::test]
+    async fn forget_host_key_clears_only_requested_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let conf = tempfile::tempdir().unwrap();
+        let cfg = Config::parse_from([
+            "niuterm",
+            "--data-dir",
+            dir.path().to_str().unwrap(),
+            "--config-dir",
+            conf.path().to_str().unwrap(),
+        ]);
+        let state = Arc::new(AppState::new(Arc::new(cfg)));
+        state
+            .known_hosts
+            .trust("a.example:22", "SHA256:AAA")
+            .unwrap();
+        state
+            .known_hosts
+            .trust("b.example:22", "SHA256:BBB")
+            .unwrap();
+
+        let response = forget_host_key(
+            State(state.clone()),
+            Extension(AuthenticatedUser(1000)),
+            Json(ForgetHostKeyPayload {
+                host: "a.example".into(),
+                port: 22,
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            state.known_hosts.status("a.example:22", "SHA256:AAA"),
+            HostKeyStatus::Unknown
+        );
+        assert_eq!(
+            state.known_hosts.status("b.example:22", "SHA256:BBB"),
+            HostKeyStatus::Known
+        );
+
+        let invalid = forget_host_key(
+            State(state),
+            Extension(AuthenticatedUser(1000)),
+            Json(ForgetHostKeyPayload {
+                host: "a.example".into(),
+                port: 0,
+            }),
+        )
+        .await;
+        assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
     }
 
     fn uri_after(path: &str, base: &str) -> String {

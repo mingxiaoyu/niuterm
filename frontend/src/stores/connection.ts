@@ -106,6 +106,8 @@ export type MutationResult = { ok: true; config: ConnectionConfig } | { ok: fals
 
 export type SimpleResult = { ok: true } | { ok: false; error: string }
 
+export type ForgetHostKeyResult = { ok: true; cleared: boolean } | { ok: false; error: string }
+
 export interface ImportSummary {
   added: number
   skipped: number
@@ -361,6 +363,26 @@ export const useConnectionStore = defineStore('connections', {
         if (this.selectedId === id) this.selectedId = null
         return { ok: true }
       })
+    },
+
+    async forgetHostKey(host: string, port: number): Promise<ForgetHostKeyResult> {
+      try {
+        const resp = await fetch(appUrl('api/host-keys/forget'), {
+          method: 'POST',
+          headers: { ...pageHeaders(), 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          cache: 'no-store',
+          body: JSON.stringify({ host: normalizeHost(host), port }),
+        })
+        if (!resp.ok) {
+          throw new Error(await responseError(resp, `HTTP ${resp.status}`))
+        }
+        const data = await responseJson<{ cleared?: unknown }>(resp, t('errors.clearFingerprint'))
+        return { ok: true, cleared: data.cleared === true }
+      } catch (err) {
+        const message = err instanceof Error ? localizeServerText(err.message) : t('errors.unknown')
+        return { ok: false, error: t('errors.clearFingerprintFailed', { message }) }
+      }
     },
 
     exportJson(): string {

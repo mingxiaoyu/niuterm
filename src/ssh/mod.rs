@@ -111,14 +111,11 @@ impl KnownHosts {
         }
     }
 
-    pub fn trust(&self, target: &str, fingerprint: &str) -> std::io::Result<()> {
+    fn persist(&self, entries: &HashMap<String, String>) -> std::io::Result<()> {
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let mut entries = self.entries.write().unwrap_or_else(|e| e.into_inner());
-        let mut next = entries.clone();
-        next.insert(target.to_owned(), fingerprint.to_owned());
-        let mut lines: Vec<_> = next.iter().collect();
+        let mut lines: Vec<_> = entries.iter().collect();
         lines.sort();
         let mut content = String::new();
         for (target, fingerprint) in lines {
@@ -137,8 +134,30 @@ impl KnownHosts {
         file.sync_all()?;
         drop(file);
         std::fs::rename(&tmp, &self.path)?;
+        Ok(())
+    }
+
+    pub fn trust(&self, target: &str, fingerprint: &str) -> std::io::Result<()> {
+        let mut entries = self.entries.write().unwrap_or_else(|e| e.into_inner());
+        let mut next = entries.clone();
+        next.insert(target.to_owned(), fingerprint.to_owned());
+        self.persist(&next)?;
         *entries = next;
         Ok(())
+    }
+
+    /// Remove the stored fingerprint for a single `host:port` target.
+    /// Returns whether an entry existed.
+    pub fn forget(&self, target: &str) -> std::io::Result<bool> {
+        let mut entries = self.entries.write().unwrap_or_else(|e| e.into_inner());
+        if !entries.contains_key(target) {
+            return Ok(false);
+        }
+        let mut next = entries.clone();
+        next.remove(target);
+        self.persist(&next)?;
+        *entries = next;
+        Ok(true)
     }
 }
 #[derive(Debug, Clone)]
@@ -465,4 +484,35 @@ pub async fn open_session(
 /// Return the configured persistent known_hosts path.
 pub fn known_hosts_path(cfg: &Config) -> PathBuf {
     cfg.data_dir.join("known_hosts")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HostKeyStatus, KnownHosts};
+
+    #[test]
+    fn forget_removes_only_selected_host() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("known_hosts");
+        let store = KnownHosts::load(&path).unwrap();
+        store.trust("a.example:22", "SHA256:AAA").unwrap();
+        store.trust("b.example:2222", "SHA256:BBB").unwrap();
+
+        assert!(store.forget("a.example:22").unwrap());
+        assert!(!store.forget("a.example:22").unwrap());
+        assert_eq!(
+            store.status("a.example:22", "SHA256:AAA"),
+            HostKeyStatus::Unknown
+        );
+
+        let reloaded = KnownHosts::load(&path).unwrap();
+        assert_eq!(
+            reloaded.status("a.example:22", "SHA256:AAA"),
+            HostKeyStatus::Unknown
+        );
+        assert_eq!(
+            reloaded.status("b.example:2222", "SHA256:BBB"),
+            HostKeyStatus::Known
+        );
+    }
 }

@@ -27,6 +27,7 @@
 - **TOFU 首次信任**：首次连接展示目标主机指纹，用户输入 `yes` 后才写入 `known_hosts`；其他输入断开连接。
 - **密钥变更拒绝**：已保存的主机密钥与服务器当前密钥不一致时拒绝连接，防止中间人攻击。
 - 指纹以 `host:port -> SHA256:...` 形式保存在 `${TRIM_PKGVAR}/known_hosts`。
+- **单主机清除**：已登录管理员可在连接列表中对单条连接执行「清指纹」（`POST /api/host-keys/forget`，仅接受 `host` + `port`），只移除对应 `host:port` 记录，不影响其他主机指纹或其他连接配置；清除后下一次连接重新走 TOFU 确认。
 
 ## SSH 认证
 
@@ -55,7 +56,7 @@
 ## 输入校验
 
 - 目标校验在前后端一致执行：拒绝 `host:port` 与 `user@host` 混写；IPv6 字面量可带方括号并在后端规范化；拒绝空白与控制字符。
-- 连接名、ID、JSON 请求体字段按白名单读取；`PUT /api/connections` 拒绝重复目标、非法目标与超限条目。
+- 连接名、ID、JSON 请求体字段按白名单读取；`PUT /api/connections` 拒绝重复目标、非法目标与超限条目；`POST /api/host-keys/forget` 校验目标后仅删除精确的 `host:port` 指纹。
 - 静态资源路径解析拒绝目录穿越，未知路径回退到 `index.html`（API / WS 前缀不会被 SPA fallback 吞掉）。
 
 ## 日志与诊断

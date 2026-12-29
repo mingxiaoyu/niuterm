@@ -53,7 +53,7 @@ niuterm 服务 (独立账户 niuterm，拒绝 root)
 | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `src/config`   | CLI 参数解析（Socket 路径、UI 目录、数据目录、`--base-path`、信任网关 UID/GID、租约 / 超时、额外 Origin）。                                                                                                                       |
 | `src/auth`     | `PeerCred` 读取与失败关闭鉴权中间件：校验 `SO_PEERCRED`、`X-Trim-Userid`、`X-Trim-Isadmin`、同源 `Origin` / `Sec-Fetch-Site`，兼容网关改写的 Host / Origin 与 FN Connect 域名。绝不通过放宽 Socket 权限或 root 运行绕过。         |
-| `src/gateway`  | Unix Socket 上的 HTTP/1.1 服务（`.with_upgrades()` 保持 WS）；路由前剥离网关前缀（默认 `/app/niuterm`）；托管 `ui/` 静态资源与 SPA fallback；`/ws` 双向桥接与租约 / 超时治理；`/api/health`、`/api/session`、`/api/connections`。 |
+| `src/gateway`  | Unix Socket 上的 HTTP/1.1 服务（`.with_upgrades()` 保持 WS）；路由前剥离网关前缀（默认 `/app/niuterm`）；托管 `ui/` 静态资源与 SPA fallback；`/ws` 双向桥接与租约 / 超时治理；`/api/health`、`/api/session`、`/api/connections`、`/api/host-keys/forget`。 |
 | `src/protocol` | 与前端 `frontend/src/types/protocol.ts` 一一对应的 WS 消息定义、目标校验、限额常量与令牌桶限流。                                                                                                                                  |
 | `src/session`  | `SessionManager` 维护全局 / 每用户会话上限与取消令牌。                                                                                                                                                                            |
 | `src/store`    | 在 `${TRIM_PKGVAR}` 按 `X-Trim-Userid` 保存连接元数据与加密凭据；原子写入、0600、≤30 条、字段白名单；凭据输入只写不读。                                                                                                           |
@@ -91,6 +91,7 @@ niuterm 服务 (独立账户 niuterm，拒绝 root)
 | `GET/POST /api/session` | 颁发 5 分钟有效、一次性、绑定 UID 的 WebSocket token：`{"token":"<hex>"}`；响应 `no-store`、无 CORS   |
 | `GET /api/connections`  | 返回当前 fnOS 用户的连接元数据：`{"connections":[...]}`；`no-store`                                   |
 | `PUT /api/connections`  | 整体替换连接列表：`{"connections":[...]}`；可附带一次性凭据写入字段，返回净化后的连接列表；`no-store` |
+| `POST /api/host-keys/forget` | 清除单台主机指纹：`{"host":"...","port":22}`，仅删除精确 `host:port` 的 `known_hosts` 记录，返回 `{"target":"host:port","cleared":true|false}`；`no-store` |
 | `GET /ws?token=<token>` | WebSocket 握手；token 由 `/api/session` 换取，校验 UID 一致；握手消息为 `hello`                       |
 | 其他非 API / WS 路径    | SPA fallback 到 `ui/index.html`                                                                       |
 | `assets/*`              | 带内容哈希的静态资源长缓存；`index.html` 不缓存                                                       |

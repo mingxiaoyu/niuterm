@@ -17,8 +17,10 @@ const connections = useConnectionStore()
 const renamingId = ref<string | null>(null)
 const renameDraft = ref('')
 const confirmDeleteId = ref<string | null>(null)
+const confirmFingerprintId = ref<string | null>(null)
 const message = ref('')
 let deleteTimer: number | undefined
+let fingerprintTimer: number | undefined
 let messageTimer: number | undefined
 
 function flash(text: string): void {
@@ -86,8 +88,32 @@ async function requestDelete(connection: ConnectionConfig): Promise<void> {
   }, 3000)
 }
 
+async function requestClearFingerprint(connection: ConnectionConfig): Promise<void> {
+  if (confirmFingerprintId.value === connection.id) {
+    confirmFingerprintId.value = null
+    const result = await connections.forgetHostKey(connection.host, connection.port)
+    if (!result.ok) {
+      flash(result.error)
+      return
+    }
+    if (!result.cleared) {
+      flash(t('conn.fingerprintNotFound'))
+      return
+    }
+    const host = connection.host.includes(':') ? `[${connection.host}]` : connection.host
+    flash(t('conn.fingerprintCleared', { target: `${host}:${connection.port}` }))
+    return
+  }
+  confirmFingerprintId.value = connection.id
+  if (fingerprintTimer !== undefined) window.clearTimeout(fingerprintTimer)
+  fingerprintTimer = window.setTimeout(() => {
+    confirmFingerprintId.value = null
+  }, 3000)
+}
+
 onBeforeUnmount(() => {
   if (deleteTimer !== undefined) window.clearTimeout(deleteTimer)
+  if (fingerprintTimer !== undefined) window.clearTimeout(fingerprintTimer)
   if (messageTimer !== undefined) window.clearTimeout(messageTimer)
 })
 </script>
@@ -171,6 +197,15 @@ onBeforeUnmount(() => {
             </button>
             <button type="button" @click="toggleLock(item)">
               {{ item.locked ? t('conn.unlock') : t('conn.lock') }}
+            </button>
+            <button
+              type="button"
+              class="fp"
+              :class="{ danger: confirmFingerprintId === item.id }"
+              :title="t('conn.clearFingerprintTitle')"
+              @click="requestClearFingerprint(item)"
+            >
+              {{ confirmFingerprintId === item.id ? t('conn.confirm') : t('conn.clearFingerprint') }}
             </button>
             <button
               type="button"
