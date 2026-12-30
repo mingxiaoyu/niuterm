@@ -561,18 +561,16 @@ impl ConnectionStore {
             return;
         }
         let mut clean = true;
-        let mut removed = false;
         let mut legacy_users_left = 0usize;
 
         match Self::load_json::<LegacyStoreFile>(&connections_path) {
             Ok(Some(mut file)) => {
-                legacy_users_left += file.users.len();
-                if file.users.remove(uid_key).is_some() {
-                    removed = true;
-                    legacy_users_left -= 1;
-                    if file.users.is_empty() {
-                        clean &= remove_file_if_exists(&connections_path, "connections");
-                    } else {
+                let had_uid = file.users.remove(uid_key).is_some();
+                if file.users.is_empty() {
+                    clean &= remove_file_if_exists(&connections_path, "connections");
+                } else {
+                    legacy_users_left += file.users.len();
+                    if had_uid {
                         let version = if file.version == 0 { 1 } else { file.version };
                         file.version = version;
                         if let Err(err) = Self::write_json_sync(&connections_path, &file) {
@@ -591,13 +589,12 @@ impl ConnectionStore {
 
         match Self::load_json::<LegacySecretsFile>(&secrets_path) {
             Ok(Some(mut file)) => {
-                legacy_users_left += file.users.len();
-                if file.users.remove(uid_key).is_some() {
-                    removed = true;
-                    legacy_users_left -= 1;
-                    if file.users.is_empty() {
-                        clean &= remove_file_if_exists(&secrets_path, "credentials");
-                    } else {
+                let had_uid = file.users.remove(uid_key).is_some();
+                if file.users.is_empty() {
+                    clean &= remove_file_if_exists(&secrets_path, "credentials");
+                } else {
+                    legacy_users_left += file.users.len();
+                    if had_uid {
                         let version = if file.version == 0 { 1 } else { file.version };
                         file.version = version;
                         if let Err(err) = Self::write_json_sync(&secrets_path, &file) {
@@ -614,9 +611,6 @@ impl ConnectionStore {
             }
         }
 
-        if !removed {
-            return;
-        }
         if clean && legacy_users_left == 0 {
             for path in [
                 legacy.config_dir.join("credentials.key"),
