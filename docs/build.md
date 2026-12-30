@@ -61,7 +61,7 @@ FNPACK=/path/to/fnpack ./scripts/build-fpk.sh arm
 说明：
 
 - `scripts/download-fnpack.sh` 可下载官方 fnpack 1.3.4 到 `.tools/fnpack` 并校验 SHA256。
-- `scripts/build-linux-musl.sh [x86|arm|all] [--no-password-save]` 使用 `zig cc` 包装器交叉编译并调用 `scripts/check-elf.sh` 校验 ELF 架构与静态链接。传入 `--no-password-save` 或设置 `NIUTERM_DISABLE_PASSWORD_SAVE=1` 时传递 `cargo --no-default-features`，编译禁用保存密码的版本；私钥与口令仍可加密保存。
+- `scripts/build-linux-musl.sh [x86|arm|all] [--no-password-save]` 使用 `zig cc` 包装器交叉编译并调用 `scripts/check-elf.sh` 校验 ELF 架构与静态链接。传入 `--no-password-save` 或设置 `NIUTERM_DISABLE_PASSWORD_SAVE=1` 时传递 `cargo --no-default-features`，编译不持久化保存凭据的版本；SSH 密码、私钥与口令仍可登录与保存，但仅保存在进程内存中，重启后失效。
 - `scripts/build-fpk.sh [x86|arm|all] [--no-password-save]` 构建前端、校验二进制、暂存 `niuterm/`、写入版本与平台、调用 `fnpack`、输出 `dist/Niuterm-<version>-<platform>-password-save.fpk`（禁用保存密码时为 `Niuterm-<version>-<platform>.fpk`）与 `dist/SHA256SUMS`。禁用保存密码的版本需同时以相同模式编译二进制与前端。
 - `scripts/sync-version.sh [版本] [manifest] [x86|arm]` 把版本与平台写入 manifest（`build-fpk.sh` 在暂存目录中自动调用）。
 - 版本由 `VERSION`（`x.y.z` 或 `x.y.z-r`）控制，可用 `PKG_VERSION` 覆盖。
@@ -72,7 +72,7 @@ FNPACK=/path/to/fnpack ./scripts/build-fpk.sh arm
 powershell -ExecutionPolicy Bypass -File scripts-win\build-fpk.ps1
 ```
 
-一次构建两个版本的 x86 产物：`dist\Niuterm-<version>-x86-password-save.fpk`（可保存密码）与 `dist\Niuterm-<version>-x86.fpk`（禁用保存密码，私钥仍可保存），校验和写入 `dist\SHA256SUMS`。可通过 `PKG_VERSION`、`ZIG`、`CARGO_ZIGBUILD`、`FNPACK`、`FNPACK_KEY` / `FNPACK_CERT` 环境变量覆盖默认值。
+一次构建两个版本的 x86 产物：`dist\Niuterm-<version>-x86-password-save.fpk`（可保存密码）与 `dist\Niuterm-<version>-x86.fpk`（不持久化保存凭据，密码与私钥仅存内存），校验和写入 `dist\SHA256SUMS`。可通过 `PKG_VERSION`、`ZIG`、`CARGO_ZIGBUILD`、`FNPACK`、`FNPACK_KEY` / `FNPACK_CERT` 环境变量覆盖默认值。
 
 ### 签名
 
