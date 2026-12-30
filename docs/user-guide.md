@@ -7,8 +7,8 @@
 ## 安装
 
 1. 从 Release 或 `dist/` 获取对应架构的安装包：
-   - 可保存密码版：`Niuterm-1.2.0-x86-password-save.fpk`（x86_64）或 `Niuterm-1.2.0-arm-password-save.fpk`（ARM64）。
-   - 禁用保存密码版：`Niuterm-1.2.0-x86.fpk`（x86_64）或 `Niuterm-1.2.0-arm.fpk`（ARM64）。
+   - 可保存密码版：`Niuterm-1.3.0-x86-password-save.fpk`（x86_64）或 `Niuterm-1.3.0-arm-password-save.fpk`（ARM64）。
+   - 禁用保存密码版：`Niuterm-1.3.0-x86.fpk`（x86_64）或 `Niuterm-1.3.0-arm.fpk`（ARM64）。
 2. 在 fnOS 应用中心选择手动安装 FPK。
 3. 安装完成后从应用入口打开 Niuterm。所有 fnOS 用户均可在统一网关中访问，每人只看到自己的连接配置、主机指纹与已保存凭据。
 
