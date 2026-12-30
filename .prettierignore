@@ -18,3 +18,10 @@ Cargo.lock
 # Packaged artifacts
 *.fpk
 *.tgz
+
+# Docs
+README.md
+README.en.md
+docs/architecture.md
+docs/build.md
+docs/user-guide.md
