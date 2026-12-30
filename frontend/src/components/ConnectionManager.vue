@@ -170,10 +170,14 @@ onBeforeUnmount(() => {
             <span class="name">
               <span class="item-name">{{ item.name }}</span>
               <span class="tag">{{ item.authMethod === 'key' ? t('conn.tagKey') : t('conn.tagPassword') }}</span>
-              <span v-if="passwordSaveEnabled && item.hasPassword" class="tag cred">{{
-                t('conn.tagSavedPassword')
-              }}</span>
-              <span v-if="item.hasPrivateKey" class="tag cred">{{ t('conn.tagSavedKey') }}</span>
+              <span v-if="item.hasPassword" class="tag cred">
+                {{ t('conn.tagSavedPassword')
+                }}<span v-if="!passwordSaveEnabled" class="memory-suffix">{{ t('app.memoryCredentialSuffix') }}</span>
+              </span>
+              <span v-if="item.hasPrivateKey" class="tag cred">
+                {{ t('conn.tagSavedKey')
+                }}<span v-if="!passwordSaveEnabled" class="memory-suffix">{{ t('app.memoryCredentialSuffix') }}</span>
+              </span>
               <span v-if="item.locked" class="tag">{{ t('conn.tagLocked') }}</span>
             </span>
             <span class="target">{{ formatTarget(item.host, item.port, item.username) }}</span>
@@ -336,6 +340,9 @@ onBeforeUnmount(() => {
 .tag.cred {
   background: var(--accent-soft);
   color: var(--accent);
+}
+.memory-suffix {
+  color: var(--danger);
 }
 .card.active .tag.cred {
   background: var(--panel);

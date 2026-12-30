@@ -47,7 +47,7 @@ use crate::diag::{DiagEvent, EventLog};
 use crate::protocol::{self, AuthMethod, ClientMessage, ServerMessage, TokenBucket, limits};
 use crate::session::SessionManager;
 use crate::ssh::{self, AttachedSession, PromptBridge, SshError, UserKnownHosts};
-use crate::store::{ConnectionStore, Credential, PASSWORD_SAVE_ENABLED, SavedConnection};
+use crate::store::{ConnectionStore, Credential, SavedConnection};
 
 #[cfg_attr(not(unix), allow(dead_code))]
 const PAGE_HEADER: &str = "x-niuterm-page";
@@ -653,8 +653,7 @@ async fn resolve_auth(
         auth_method = saved.auth_method;
         match auth_method {
             AuthMethod::Password => {
-                if PASSWORD_SAVE_ENABLED
-                    && password.is_none()
+                if password.is_none()
                     && let Some(Credential::Password {
                         password: stored_password,
                     }) = state

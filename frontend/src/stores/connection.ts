@@ -313,6 +313,38 @@ export const useConnectionStore = defineStore('connections', {
       })
     },
 
+    saveCredentialInMemory(id: string, input: ConnectionInput): Promise<MutationResult> {
+      return enqueue(async () => {
+        const current = this.items.find((item) => item.id === id)
+        if (!current) return { ok: false, error: t('errors.connectionNotFound') }
+        const authMethod = current.authMethod
+        const credential = credentialFor({ ...input, authMethod, clearCredential: false }, authMethod)
+        if (!credential) return { ok: true, config: current }
+        const result = await this.persist(this.items, { [id]: credential })
+        if (!result.ok) return { ok: false, error: result.error }
+        this.items = result.items
+        return { ok: true, config: this.items.find((item) => item.id === id) ?? current }
+      })
+    },
+
+    clearAllMemoryCredentials(): void {
+      if (!this.items.length) return
+      this.items = this.items.map((item) => ({
+        ...item,
+        hasPassword: false,
+        hasPrivateKey: false,
+      }))
+      const connections = this.items.map((item) => ({ ...item, clearCredential: true }))
+      void fetch(appUrl('api/connections'), {
+        method: 'PUT',
+        headers: { ...pageHeaders(), 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        cache: 'no-store',
+        keepalive: true,
+        body: JSON.stringify({ connections }),
+      }).catch(() => undefined)
+    },
+
     rename(id: string, rawName: string): Promise<MutationResult> {
       return enqueue(async () => {
         const index = this.items.findIndex((item) => item.id === id)

@@ -20,8 +20,9 @@ pub const MAX_CONNECTIONS: usize = 30;
 const MAX_ID_LEN: usize = 64;
 const MAX_NAME_LEN: usize = 64;
 
-/// Build-time switch for saving SSH passwords. Private keys and passphrases
-/// remain savable when this is disabled; one-time session passwords still work.
+/// Build-time switch for persisting SSH credentials to disk. When disabled,
+/// passwords, private keys and passphrases remain usable and can be saved, but
+/// only in memory for the lifetime of the service process.
 pub const PASSWORD_SAVE_ENABLED: bool = cfg!(feature = "password-save");
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -181,6 +182,9 @@ struct UserStore {
     connections: Vec<SavedConnection>,
     secrets: HashMap<String, StoredSecret>,
     key: Option<[u8; 32]>,
+    /// Plaintext credentials cached in memory when `PASSWORD_SAVE_ENABLED`
+    /// is false; never written to disk.
+    memory_secrets: HashMap<String, Credential>,
 }
 
 enum CredentialAction {
@@ -275,21 +279,14 @@ fn sanitize_connections(input: Vec<SavedConnection>) -> Result<Vec<SanitizedConn
             CredentialAction::Clear
         } else {
             match raw.auth_method {
-                AuthMethod::Password => {
-                    if !PASSWORD_SAVE_ENABLED {
-                        // Never persist (or keep) password credentials in this build.
-                        CredentialAction::Clear
-                    } else {
-                        match raw.password.as_deref() {
-                            Some(password) if !password.is_empty() => {
-                                CredentialAction::Set(Credential::Password {
-                                    password: password.to_owned(),
-                                })
-                            }
-                            _ => CredentialAction::Keep,
-                        }
+                AuthMethod::Password => match raw.password.as_deref() {
+                    Some(password) if !password.is_empty() => {
+                        CredentialAction::Set(Credential::Password {
+                            password: password.to_owned(),
+                        })
                     }
-                }
+                    _ => CredentialAction::Keep,
+                },
                 AuthMethod::Key => match raw
                     .private_key
                     .as_deref()
@@ -444,64 +441,74 @@ impl ConnectionStore {
         let connections_path = dir.join("connections.json");
         let secrets_path = dir.join("credentials.json");
         let key_path = dir.join("credentials.key");
-        let new_key =
-            Self::load_or_create_key(&key_path).ok_or_else(|| "无法准备用户凭据密钥".to_owned())?;
-
-        let legacy_secrets_path = legacy.data_dir.join("credentials.json");
-        let legacy_secrets = match Self::load_json::<LegacySecretsFile>(&legacy_secrets_path) {
-            Ok(Some(file)) => file.users.get(&uid_key).cloned().unwrap_or_default(),
-            Ok(None) => HashMap::new(),
-            Err(err) => {
-                warn!(%err, path = %legacy_secrets_path.display(), "failed to load legacy credentials");
-                HashMap::new()
-            }
-        };
-        let legacy_key = if legacy_secrets.is_empty() {
-            None
+        let new_key = if PASSWORD_SAVE_ENABLED {
+            Some(
+                Self::load_or_create_key(&key_path)
+                    .ok_or_else(|| "无法准备用户凭据密钥".to_owned())?,
+            )
         } else {
-            [
-                legacy.config_dir.join("credentials.key"),
-                legacy.data_dir.join("credentials.key"),
-            ]
-            .into_iter()
-            .filter(|path| path.is_file())
-            .find_map(|path| Self::load_key(&path))
+            None
         };
 
         let mut secrets = HashMap::new();
-        if let Some(old_key) = legacy_key {
-            for (id, secret) in legacy_secrets {
-                if !connection_ids.contains(&id) {
-                    continue;
+        if let Some(new_key) = new_key.as_ref() {
+            let legacy_secrets_path = legacy.data_dir.join("credentials.json");
+            let legacy_secrets = match Self::load_json::<LegacySecretsFile>(&legacy_secrets_path) {
+                Ok(Some(file)) => file.users.get(&uid_key).cloned().unwrap_or_default(),
+                Ok(None) => HashMap::new(),
+                Err(err) => {
+                    warn!(%err, path = %legacy_secrets_path.display(), "failed to load legacy credentials");
+                    HashMap::new()
                 }
-                let Some(connection) = connections.iter().find(|item| item.id == id) else {
-                    continue;
-                };
-                if secret.kind != secret_kind(connection.auth_method) {
-                    continue;
-                }
-                if !PASSWORD_SAVE_ENABLED && matches!(secret.kind, SecretKind::Password) {
-                    continue;
-                }
-                match Self::decrypt_secret(&old_key, uid, &id, &secret) {
-                    Ok(credential) => match Self::encrypt_secret(&new_key, uid, &id, &credential) {
-                        Ok(migrated) => {
-                            secrets.insert(id, migrated);
+            };
+            let legacy_key = if legacy_secrets.is_empty() {
+                None
+            } else {
+                [
+                    legacy.config_dir.join("credentials.key"),
+                    legacy.data_dir.join("credentials.key"),
+                ]
+                .into_iter()
+                .filter(|path| path.is_file())
+                .find_map(|path| Self::load_key(&path))
+            };
+
+            if let Some(old_key) = legacy_key {
+                for (id, secret) in legacy_secrets {
+                    if !connection_ids.contains(&id) {
+                        continue;
+                    }
+                    let Some(connection) = connections.iter().find(|item| item.id == id) else {
+                        continue;
+                    };
+                    if secret.kind != secret_kind(connection.auth_method) {
+                        continue;
+                    }
+                    if !PASSWORD_SAVE_ENABLED && matches!(secret.kind, SecretKind::Password) {
+                        continue;
+                    }
+                    match Self::decrypt_secret(&old_key, uid, &id, &secret) {
+                        Ok(credential) => {
+                            match Self::encrypt_secret(new_key, uid, &id, &credential) {
+                                Ok(migrated) => {
+                                    secrets.insert(id, migrated);
+                                }
+                                Err(err) => {
+                                    warn!(connection_id = %id, %err, "failed to re-encrypt legacy credential")
+                                }
+                            }
                         }
                         Err(err) => {
-                            warn!(connection_id = %id, %err, "failed to re-encrypt legacy credential")
+                            warn!(connection_id = %id, %err, "failed to decrypt legacy credential")
                         }
-                    },
-                    Err(err) => {
-                        warn!(connection_id = %id, %err, "failed to decrypt legacy credential")
                     }
                 }
+            } else if !legacy_secrets.is_empty() {
+                warn!(
+                    uid,
+                    "legacy credential key unavailable; migrating connection metadata only"
+                );
             }
-        } else if !legacy_secrets.is_empty() {
-            warn!(
-                uid,
-                "legacy credential key unavailable; migrating connection metadata only"
-            );
         }
 
         for item in &mut connections {
@@ -517,12 +524,14 @@ impl ConnectionStore {
                 .is_some_and(|secret| matches!(secret.kind, SecretKind::PrivateKey));
         }
 
-        let secrets_file = SecretsFile {
-            version: 1,
-            secrets: secrets.clone(),
-        };
-        Self::write_json_sync(&secrets_path, &secrets_file)
-            .map_err(|err| format!("写入迁移凭据失败: {err}"))?;
+        if PASSWORD_SAVE_ENABLED {
+            let secrets_file = SecretsFile {
+                version: 1,
+                secrets: secrets.clone(),
+            };
+            Self::write_json_sync(&secrets_path, &secrets_file)
+                .map_err(|err| format!("写入迁移凭据失败: {err}"))?;
+        }
         let file = StoreFile {
             version: 1,
             connections: connections.clone(),
@@ -640,7 +649,11 @@ impl ConnectionStore {
                 Self::purge_legacy_user(legacy, &uid.to_string());
             }
         }
-        let key = Self::load_or_create_key(&key_path);
+        let key = if PASSWORD_SAVE_ENABLED {
+            Self::load_or_create_key(&key_path)
+        } else {
+            None
+        };
 
         let mut connections = match Self::load_json::<StoreFile>(&connections_path) {
             Ok(Some(file)) => file.connections,
@@ -658,28 +671,34 @@ impl ConnectionStore {
             item.has_password = false;
             item.has_private_key = false;
         }
-        let mut secrets = match Self::load_json::<SecretsFile>(&secrets_path) {
-            Ok(Some(file)) => file.secrets,
-            Ok(None) => HashMap::new(),
-            Err(err) => {
-                warn!(%err, path = %secrets_path.display(), "failed to load saved credentials");
-                HashMap::new()
-            }
-        };
-        for item in &mut connections {
-            if let Some(secret) = secrets.get(&item.id) {
-                match secret.kind {
-                    SecretKind::Password => item.has_password = true,
-                    SecretKind::PrivateKey => item.has_private_key = true,
+        let mut secrets = HashMap::new();
+        if PASSWORD_SAVE_ENABLED {
+            secrets = match Self::load_json::<SecretsFile>(&secrets_path) {
+                Ok(Some(file)) => file.secrets,
+                Ok(None) => HashMap::new(),
+                Err(err) => {
+                    warn!(%err, path = %secrets_path.display(), "failed to load saved credentials");
+                    HashMap::new()
+                }
+            };
+            for item in &mut connections {
+                if let Some(secret) = secrets.get(&item.id) {
+                    match secret.kind {
+                        SecretKind::Password => item.has_password = true,
+                        SecretKind::PrivateKey => item.has_private_key = true,
+                    }
                 }
             }
-        }
-        secrets.retain(|_, secret| !secret.ciphertext.is_empty() && !secret.nonce.is_empty());
-        if !PASSWORD_SAVE_ENABLED {
-            // Drop password credentials persisted by a password-saving build.
-            secrets.retain(|_, secret| matches!(secret.kind, SecretKind::PrivateKey));
-            for item in &mut connections {
-                item.has_password = false;
+            secrets.retain(|_, secret| !secret.ciphertext.is_empty() && !secret.nonce.is_empty());
+        } else {
+            // Memory-only build: remove any credential files written by a
+            // password-saving build and never load or persist credentials.
+            for path in [&secrets_path, &key_path] {
+                if let Err(err) = std::fs::remove_file(path)
+                    && err.kind() != std::io::ErrorKind::NotFound
+                {
+                    warn!(%err, path = %path.display(), "failed to clear persisted credentials");
+                }
             }
         }
 
@@ -687,6 +706,7 @@ impl ConnectionStore {
             connections,
             secrets,
             key,
+            memory_secrets: HashMap::new(),
         })
     }
 
@@ -876,6 +896,9 @@ impl ConnectionStore {
     pub async fn credential(&self, uid: u32, username: &str, id: &str) -> Option<Credential> {
         let mut guard = self.users.lock().await;
         let user = self.ensure_user(&mut guard, uid, username).ok()?;
+        if !PASSWORD_SAVE_ENABLED {
+            return user.memory_secrets.get(id).cloned();
+        }
         let stored = user.secrets.get(id)?.clone();
         let Some(key) = user.key else {
             warn!(connection_id = id, "credential storage key unavailable");
@@ -907,6 +930,46 @@ impl ConnectionStore {
         let mut guard = self.users.lock().await;
         self.ensure_user(&mut guard, uid, username)?;
         let user = guard.get_mut(username).expect("user inserted above");
+
+        if !PASSWORD_SAVE_ENABLED {
+            let old_memory = user.memory_secrets.clone();
+            let mut next_meta = Vec::with_capacity(sanitized.len());
+            let mut next_memory = HashMap::new();
+            for item in sanitized {
+                let mut connection = item.connection;
+                let credential = match item.credential {
+                    CredentialAction::Clear => None,
+                    CredentialAction::Set(credential) => Some(credential),
+                    CredentialAction::Keep => old_memory
+                        .get(&connection.id)
+                        .filter(|credential| {
+                            credential.kind() == secret_kind(connection.auth_method)
+                        })
+                        .cloned(),
+                };
+                match credential.as_ref().map(Credential::kind) {
+                    Some(SecretKind::Password) => connection.has_password = true,
+                    Some(SecretKind::PrivateKey) => connection.has_private_key = true,
+                    None => {}
+                }
+                if let Some(credential) = credential {
+                    next_memory.insert(connection.id.clone(), credential);
+                }
+                next_meta.push(connection);
+            }
+            let file = StoreFile {
+                version: 1,
+                connections: next_meta.clone(),
+            };
+            if let Err(err) = Self::write_atomic(&connections_path, &file).await {
+                return Err(format!("保存连接失败: {err}"));
+            }
+            user.connections = next_meta.clone();
+            user.memory_secrets = next_memory;
+            user.secrets.clear();
+            return Ok(next_meta);
+        }
+
         let Some(key) = user.key else {
             return Err("凭据存储密钥不可用".to_owned());
         };
@@ -1021,7 +1084,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "password-save")]
     fn accepts_secret_fields_as_input_but_never_returns_them() {
         let json = r#"[{"id":"a","name":"n","host":"nas.lan","port":22,"username":"root","password":"secret","privateKey":"key-material"}]"#;
         let items: Vec<SavedConnection> = serde_json::from_str(json).unwrap();
@@ -1156,6 +1218,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(feature = "password-save")]
     async fn persists_encrypted_private_key_and_updates_metadata_without_losing_it() {
         let share = tempfile::tempdir().unwrap();
         let store = ConnectionStore::new(share.path());
@@ -1192,6 +1255,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(feature = "password-save")]
     async fn migrates_legacy_global_user_data_into_user_directory() {
         let share = tempfile::tempdir().unwrap();
         let data = tempfile::tempdir().unwrap();
@@ -1398,35 +1462,118 @@ mod tests {
 
     #[tokio::test]
     #[cfg(not(feature = "password-save"))]
-    async fn disables_password_saving_but_keeps_private_key_saving() {
+    async fn keeps_credentials_in_memory_without_persisting_them() {
         let share = tempfile::tempdir().unwrap();
         let store = ConnectionStore::new(share.path());
 
         let mut password_item = sample("password", "nas.lan");
-        password_item.password = Some("never-save-me".to_owned());
+        password_item.password = Some("memory-password".to_owned());
         let saved = store
             .replace(1000, "alice", vec![password_item])
             .await
             .unwrap();
-        assert!(!saved[0].has_password);
-        assert_eq!(store.credential(1000, "alice", "password").await, None);
-        let secrets_file =
-            std::fs::read_to_string(share.path().join("alice").join("credentials.json")).unwrap();
-        assert!(!secrets_file.contains("never-save-me"));
+        assert!(saved[0].has_password);
+        assert!(!saved[0].has_private_key);
+        assert_eq!(
+            store.credential(1000, "alice", "password").await,
+            Some(Credential::Password {
+                password: "memory-password".to_owned(),
+            })
+        );
+        let alice_dir = share.path().join("alice");
+        let connections_file = std::fs::read_to_string(alice_dir.join("connections.json")).unwrap();
+        assert!(!connections_file.contains("memory-password"));
+        assert!(!alice_dir.join("credentials.json").exists());
+        assert!(!alice_dir.join("credentials.key").exists());
 
         let mut key_item = sample("key", "nas2.lan");
         key_item.auth_method = AuthMethod::Key;
         key_item.private_key =
             Some("-----BEGIN PRIVATE KEY-----\nkey-data\n-----END PRIVATE KEY-----".to_owned());
+        key_item.key_passphrase = Some("passphrase".to_owned());
         let saved = store.replace(1001, "bob", vec![key_item]).await.unwrap();
+        assert_eq!(saved[0].auth_method, AuthMethod::Key);
         assert!(saved[0].has_private_key);
+        assert!(!saved[0].has_password);
+        let expected = Credential::PrivateKey {
+            private_key: "-----BEGIN PRIVATE KEY-----\nkey-data\n-----END PRIVATE KEY-----"
+                .to_owned(),
+            passphrase: Some("passphrase".to_owned()),
+        };
         assert_eq!(
             store.credential(1001, "bob", "key").await,
-            Some(Credential::PrivateKey {
-                private_key: "-----BEGIN PRIVATE KEY-----\nkey-data\n-----END PRIVATE KEY-----"
-                    .to_owned(),
-                passphrase: None,
+            Some(expected.clone())
+        );
+
+        let bob_dir = share.path().join("bob");
+        let connections_file = std::fs::read_to_string(bob_dir.join("connections.json")).unwrap();
+        assert!(!connections_file.contains("key-data"));
+        assert!(!connections_file.contains("passphrase"));
+        assert!(!bob_dir.join("credentials.json").exists());
+        assert!(!bob_dir.join("credentials.key").exists());
+
+        // Metadata updates keep the in-memory credentials.
+        let mut renamed = saved[0].clone();
+        renamed.name = "new name".to_owned();
+        let updated = store.replace(1001, "bob", vec![renamed]).await.unwrap();
+        assert_eq!(updated[0].name, "new name");
+        assert!(updated[0].has_private_key);
+        assert_eq!(store.credential(1001, "bob", "key").await, Some(expected));
+        let mut renamed_password = store.find(1000, "alice", "password").await.unwrap();
+        renamed_password.name = "new password name".to_owned();
+        let updated_password = store
+            .replace(1000, "alice", vec![renamed_password])
+            .await
+            .unwrap();
+        assert_eq!(updated_password[0].name, "new password name");
+        assert!(updated_password[0].has_password);
+        assert_eq!(
+            store.credential(1000, "alice", "password").await,
+            Some(Credential::Password {
+                password: "memory-password".to_owned(),
             })
         );
+
+        // A new process loses the in-memory credentials but keeps metadata.
+        let reloaded = ConnectionStore::new(share.path());
+        let list = reloaded.list(1001, "bob").await;
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].auth_method, AuthMethod::Key);
+        assert!(!list[0].has_private_key);
+        assert_eq!(reloaded.credential(1001, "bob", "key").await, None);
+        let list = reloaded.list(1000, "alice").await;
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].auth_method, AuthMethod::Password);
+        assert!(!list[0].has_password);
+        assert_eq!(reloaded.credential(1000, "alice", "password").await, None);
+
+        let mut cleared = updated[0].clone();
+        cleared.clear_credential = true;
+        let cleared = store.replace(1001, "bob", vec![cleared]).await.unwrap();
+        assert!(!cleared[0].has_private_key);
+        assert_eq!(store.credential(1001, "bob", "key").await, None);
+        let mut cleared_password = updated_password[0].clone();
+        cleared_password.clear_credential = true;
+        let cleared_password = store
+            .replace(1000, "alice", vec![cleared_password])
+            .await
+            .unwrap();
+        assert!(!cleared_password[0].has_password);
+        assert_eq!(store.credential(1000, "alice", "password").await, None);
+    }
+
+    #[tokio::test]
+    #[cfg(not(feature = "password-save"))]
+    async fn clears_stale_credential_files_on_load() {
+        let share = tempfile::tempdir().unwrap();
+        let user_dir = share.path().join("alice");
+        std::fs::create_dir_all(&user_dir).unwrap();
+        std::fs::write(user_dir.join("credentials.json"), b"{}").unwrap();
+        std::fs::write(user_dir.join("credentials.key"), b"stale").unwrap();
+
+        let store = ConnectionStore::new(share.path());
+        assert!(store.list(1000, "alice").await.is_empty());
+        assert!(!user_dir.join("credentials.json").exists());
+        assert!(!user_dir.join("credentials.key").exists());
     }
 }
