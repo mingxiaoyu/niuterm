@@ -1,4 +1,4 @@
-//! Gateway peer-credential and administrator header verification (fail-closed).
+//! Gateway peer-credential and user identity header verification (fail-closed).
 
 use thiserror::Error;
 
@@ -9,9 +9,13 @@ pub struct PeerCred {
     pub pid: i32,
 }
 
-/// Authenticated fnOS administrator user ID, inserted by the auth middleware.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AuthenticatedUser(pub u32);
+/// Authenticated fnOS user identity, inserted by the auth middleware.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthenticatedUser {
+    pub uid: u32,
+    pub username: String,
+    pub is_admin: bool,
+}
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum AuthError {
@@ -21,10 +25,27 @@ pub enum AuthError {
     UntrustedGroup { actual: u32, expected: u32 },
     #[error("invalid X-Trim-Userid header")]
     InvalidUserId,
-    #[error("administrator flag missing or not true")]
-    NotAdmin,
+    #[error("invalid X-Trim-Isadmin header")]
+    InvalidIsAdmin,
+    #[error("invalid X-Trim-Username header")]
+    InvalidUsername,
     #[error("unexpected origin")]
     InvalidOrigin,
+}
+
+/// Reject usernames that could escape or confuse the per-user data directory.
+/// Only single-component names made of letters/digits and `_.-` are accepted.
+pub fn validate_username(username: &str) -> bool {
+    let mut chars = username.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if username.len() > 64 || username.contains("..") || first == '.' {
+        return false;
+    }
+    username
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
 }
 
 /// Verify the Unix Socket peer and fnOS gateway headers.
@@ -37,7 +58,8 @@ pub fn verify_peer(
     trusted_gid: Option<u32>,
     user_id: &str,
     is_admin: &str,
-) -> Result<u32, AuthError> {
+    username: &str,
+) -> Result<AuthenticatedUser, AuthError> {
     if cred.uid != trusted_uid {
         return Err(AuthError::UntrustedPeer {
             actual: cred.uid,
@@ -55,10 +77,22 @@ pub fn verify_peer(
     if user_id.is_empty() || !user_id.bytes().all(|b| b.is_ascii_digit()) {
         return Err(AuthError::InvalidUserId);
     }
-    if is_admin != "true" {
-        return Err(AuthError::NotAdmin);
+    let is_admin = match is_admin {
+        "true" => true,
+        "false" => false,
+        _ => return Err(AuthError::InvalidIsAdmin),
+    };
+    if !validate_username(username) {
+        return Err(AuthError::InvalidUsername);
     }
-    user_id.parse::<u32>().map_err(|_| AuthError::InvalidUserId)
+    let uid = user_id
+        .parse::<u32>()
+        .map_err(|_| AuthError::InvalidUserId)?;
+    Ok(AuthenticatedUser {
+        uid,
+        username: username.to_owned(),
+        is_admin,
+    })
 }
 
 /// Parse a `host[:port]` authority (supports bracketed IPv6) into
@@ -169,12 +203,13 @@ pub fn verify_request(
     cfg: &crate::config::Config,
     user_id: Option<&str>,
     is_admin: Option<&str>,
+    username: Option<&str>,
     origin: Option<&str>,
     host: Option<&str>,
     sec_fetch_site: Option<&str>,
     is_websocket: bool,
     skip_origin: bool,
-) -> Result<u32, AuthError> {
+) -> Result<AuthenticatedUser, AuthError> {
     if !skip_origin {
         verify_origin(
             origin,
@@ -190,6 +225,7 @@ pub fn verify_request(
         cfg.trusted_gateway_gid,
         user_id.unwrap_or(""),
         is_admin.unwrap_or(""),
+        username.unwrap_or(""),
     )
 }
 
@@ -205,7 +241,7 @@ mod tests {
             pid: 1,
         };
         assert_eq!(
-            verify_peer(&cred, 0, None, "1000", "true"),
+            verify_peer(&cred, 0, None, "1000", "true", "alice"),
             Err(AuthError::UntrustedPeer {
                 actual: 1000,
                 expected: 0
@@ -214,21 +250,65 @@ mod tests {
     }
 
     #[test]
-    fn accepts_digits_and_admin_only() {
+    fn accepts_all_valid_gateway_users() {
         let cred = PeerCred {
             uid: 0,
             gid: 0,
             pid: 1,
         };
-        assert_eq!(verify_peer(&cred, 0, None, "1001", "true"), Ok(1001));
+        let expected_admin = AuthenticatedUser {
+            uid: 1001,
+            username: "alice".to_owned(),
+            is_admin: true,
+        };
         assert_eq!(
-            verify_peer(&cred, 0, None, "1001", "false"),
-            Err(AuthError::NotAdmin)
+            verify_peer(&cred, 0, None, "1001", "true", "alice"),
+            Ok(expected_admin)
         );
         assert_eq!(
-            verify_peer(&cred, 0, None, "root", "true"),
+            verify_peer(&cred, 0, None, "1001", "false", "alice"),
+            Ok(AuthenticatedUser {
+                uid: 1001,
+                username: "alice".to_owned(),
+                is_admin: false,
+            })
+        );
+        assert_eq!(
+            verify_peer(&cred, 0, None, "root", "true", "alice"),
             Err(AuthError::InvalidUserId)
         );
+        assert_eq!(
+            verify_peer(&cred, 0, None, "1001", "maybe", "alice"),
+            Err(AuthError::InvalidIsAdmin)
+        );
+        assert_eq!(
+            verify_peer(&cred, 0, None, "1001", "true", ""),
+            Err(AuthError::InvalidUsername)
+        );
+    }
+
+    #[test]
+    fn validates_usernames_against_path_traversal() {
+        for ok in ["abc", "alice-01", "user.name", "User_01"] {
+            assert!(validate_username(ok), "{ok} should be accepted");
+        }
+        for bad in [
+            "",
+            ".",
+            "..",
+            "../admin",
+            "a/b",
+            "a\\b",
+            "a..b",
+            ".hidden",
+            "用户",
+            "a b",
+            "a: b",
+            "abc\n",
+            &"a".repeat(65),
+        ] {
+            assert!(!validate_username(bad), "{bad:?} should be rejected");
+        }
     }
 
     #[test]
@@ -247,28 +327,34 @@ mod tests {
                 &cred,
                 &cfg,
                 Some("1000"),
-                Some("true"),
+                Some("false"),
+                Some("alice"),
                 Some("https://evil.example"),
                 Some("nas.local"),
                 None,
                 true,
                 true
             ),
-            Ok(1000)
+            Ok(AuthenticatedUser {
+                uid: 1000,
+                username: "alice".to_owned(),
+                is_admin: false,
+            })
         );
         assert_eq!(
             verify_request(
                 &cred,
                 &cfg,
                 Some("1000"),
-                Some("false"),
+                Some("true"),
+                Some("../admin"),
                 Some("https://evil.example"),
                 Some("nas.local"),
                 None,
                 true,
                 true
             ),
-            Err(AuthError::NotAdmin)
+            Err(AuthError::InvalidUsername)
         );
     }
 

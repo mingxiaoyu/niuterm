@@ -13,7 +13,7 @@
 ## 安全设计约束
 
 - 生产服务仅监听 `${TRIM_APPDEST}/app.sock`，不开放 TCP 终端端口。
-- Socket 默认 `0600`，仅信任网关 UID；通过 `SO_PEERCRED`、数字 `X-Trim-Userid`、`X-Trim-Isadmin: true` 与同源 `Origin` 校验身份，失败关闭。
+- Socket 默认 `0600`，仅信任网关 UID；通过 `SO_PEERCRED`、数字 `X-Trim-Userid`、白名单校验的 `X-Trim-Username`、`X-Trim-Isadmin: true/false` 与同源 `Origin` 校验身份，失败关闭；所有 fnOS 用户可用，个人数据隔离在应用数据目录 `${TRIM_PKGVAR}/users/{username}/`。
 - 服务以独立应用账户 `niuterm` 运行，拒绝 root，不加入 sudo/docker 组。
 - 不保存 NAS 密码、不自动开启 SSH、不默认提权；SSH 权限由目标账户控制。
 - 首次连接展示主机指纹供确认，已知主机密钥变化时拒绝连接。

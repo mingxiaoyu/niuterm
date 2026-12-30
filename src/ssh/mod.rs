@@ -12,7 +12,6 @@ use std::io::Write;
 use thiserror::Error;
 use tokio::sync::{Mutex, mpsc};
 
-use crate::config::Config;
 use crate::protocol::{AuthMethod, limits};
 
 /// SSH keepalive aligned with OpenSSH ServerAliveInterval=15 / ServerAliveCountMax=3.
@@ -160,6 +159,119 @@ impl KnownHosts {
         Ok(true)
     }
 }
+/// Per-user known_hosts stores rooted at `{users_dir}/{username}/known_hosts`.
+#[derive(Debug)]
+pub struct UserKnownHosts {
+    users_dir: PathBuf,
+    legacy_path: Option<PathBuf>,
+    users: std::sync::Mutex<HashMap<String, KnownHosts>>,
+}
+
+impl UserKnownHosts {
+    pub fn new(users_dir: impl Into<PathBuf>) -> Self {
+        Self {
+            users_dir: users_dir.into(),
+            legacy_path: None,
+            users: std::sync::Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Also accept the pre-upgrade global `known_hosts` path for lazy migration.
+    pub fn with_legacy(users_dir: impl Into<PathBuf>, legacy_path: impl Into<PathBuf>) -> Self {
+        Self {
+            users_dir: users_dir.into(),
+            legacy_path: Some(legacy_path.into()),
+            users: std::sync::Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub fn for_user(&self, username: &str) -> Result<KnownHosts, String> {
+        self.for_user_inner(username, false)
+    }
+
+    /// Load a user's trust store; when `allow_legacy` is true (fnOS admin),
+    /// import the old global `known_hosts` once if the user has none yet.
+    pub fn for_user_migrating(
+        &self,
+        username: &str,
+        allow_legacy: bool,
+    ) -> Result<KnownHosts, String> {
+        self.for_user_inner(username, allow_legacy)
+    }
+
+    fn for_user_inner(&self, username: &str, allow_legacy: bool) -> Result<KnownHosts, String> {
+        let dir = crate::store::ensure_user_dir(&self.users_dir, username)?;
+        let mut users = self.users.lock().unwrap_or_else(|e| e.into_inner());
+        if !users.contains_key(username) {
+            let path = dir.join("known_hosts");
+            let store = KnownHosts::load(&path).unwrap_or_else(|err| {
+                tracing::warn!(%err, path = %path.display(), "failed to load known_hosts, starting with empty trust store");
+                KnownHosts::empty(path.clone())
+            });
+            if allow_legacy
+                && let Some(legacy_path) = self.legacy_path.as_ref()
+                && legacy_path.is_file()
+            {
+                if path.exists() {
+                    // Already migrated by an earlier build; drop the stale
+                    // global copy without overwriting this user's store.
+                    if let Err(err) = std::fs::remove_file(legacy_path)
+                        && err.kind() != std::io::ErrorKind::NotFound
+                    {
+                        tracing::warn!(
+                            %err,
+                            path = %legacy_path.display(),
+                            username,
+                            "failed to delete stale legacy known_hosts"
+                        );
+                    }
+                } else {
+                    match KnownHosts::load(legacy_path) {
+                        Ok(legacy) => {
+                            let entries = legacy
+                                .entries
+                                .read()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .clone();
+                            match store.persist(&entries) {
+                                Ok(()) => {
+                                    *store.entries.write().unwrap_or_else(|e| e.into_inner()) =
+                                        entries;
+                                    match std::fs::remove_file(legacy_path) {
+                                        Ok(()) => {
+                                            tracing::info!(username, "migrated legacy known_hosts")
+                                        }
+                                        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                                            tracing::info!(username, "migrated legacy known_hosts")
+                                        }
+                                        Err(err) => tracing::warn!(
+                                            %err,
+                                            path = %legacy_path.display(),
+                                            username,
+                                            "failed to delete legacy known_hosts after migration"
+                                        ),
+                                    }
+                                }
+                                Err(err) => {
+                                    tracing::warn!(%err, username, "failed to migrate legacy known_hosts")
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            tracing::warn!(%err, path = %legacy_path.display(), "failed to read legacy known_hosts")
+                        }
+                    }
+                }
+            }
+            users.insert(username.to_owned(), store);
+        }
+        Ok(users
+            .get(username)
+            .expect("known_hosts inserted above")
+            .clone())
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct AuthPrompt {
     pub prompt: String,
@@ -481,14 +593,9 @@ pub async fn open_session(
     Ok(AttachedSession { handle, channel })
 }
 
-/// Return the configured persistent known_hosts path.
-pub fn known_hosts_path(cfg: &Config) -> PathBuf {
-    cfg.data_dir.join("known_hosts")
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{HostKeyStatus, KnownHosts};
+    use super::{HostKeyStatus, KnownHosts, UserKnownHosts};
 
     #[test]
     fn forget_removes_only_selected_host() {
@@ -514,5 +621,29 @@ mod tests {
             reloaded.status("b.example:2222", "SHA256:BBB"),
             HostKeyStatus::Known
         );
+    }
+
+    #[test]
+    fn migrates_legacy_known_hosts_only_for_admin() {
+        let root = tempfile::tempdir().unwrap();
+        let share = root.path().join("share");
+        let legacy = root.path().join("legacy-known_hosts");
+        std::fs::write(&legacy, "legacy.example:22 SHA256:LEGACY\n").unwrap();
+        let hosts = UserKnownHosts::with_legacy(&share, &legacy);
+
+        let bob = hosts.for_user_migrating("bob", false).unwrap();
+        assert_eq!(
+            bob.status("legacy.example:22", "SHA256:LEGACY"),
+            HostKeyStatus::Unknown
+        );
+        assert!(!share.join("bob").join("known_hosts").exists());
+
+        let alice = hosts.for_user_migrating("alice", true).unwrap();
+        assert_eq!(
+            alice.status("legacy.example:22", "SHA256:LEGACY"),
+            HostKeyStatus::Known
+        );
+        assert!(share.join("alice").join("known_hosts").is_file());
+        assert!(!legacy.exists());
     }
 }

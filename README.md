@@ -25,13 +25,14 @@
 ## 特性
 
 - **纯 Rust SSH 客户端**：由 `russh` 直接实现 SSH 协议，不依赖系统 `ssh` 二进制；支持主机指纹确认（TOFU）、密码与键盘交互认证、SSH 私钥认证（OpenSSH / PEM / PPK，含口令私钥）、窗口尺寸同步、保活与背压。
-- **fnOS 网关接入**：仅监听 Unix Socket，通过 `SO_PEERCRED` + 管理员 Header 校验登录态，无额外 TCP 端口，服务以独立应用账户运行、拒绝 root。
+- **fnOS 网关接入**：仅监听 Unix Socket，通过 `SO_PEERCRED` + 用户身份 Header（`X-Trim-Userid` / `X-Trim-Username` / `X-Trim-Isadmin`）校验登录态，所有 fnOS 用户可用，无额外 TCP 端口，服务以独立应用账户运行、拒绝 root。
 - **离线前端**：Vue 3 + Vite + `@xterm/xterm` + Pinia 自研界面，构建产物为纯静态文件，打包进 `niuterm/app/ui/`，由后端经网关托管，无外部 CDN。
 - **多标签终端**：最多 6 个并行标签、连接配置搜索/排序/编辑/重命名/锁定/删除、按单台主机清除已保存指纹、JSON 配置导入导出（不含密码与密钥，合并去重，≤64 KiB / ≤30 条）、终端内容导出、搜索、复制粘贴、中文输入、移动端快捷键栏、浅深色主题、窄屏适配。
 - **多语言界面**：简体中文、繁體中文、English，语言与主题选择保存在浏览器本地；后端错误文本本地化显示。
-- **连接配置服务端持久化**：按 fnOS 用户保存在 `${TRIM_PKGVAR}/connections.json`（仅主机/端口/用户名/认证方式等元数据）；可选保存密码或 SSH 私钥及口令，保存在 `${TRIM_PKGVAR}/credentials.json`，以 AES-256-GCM 加密（随机 nonce，AAD 绑定用户 UID 与连接 ID），32 字节随机密钥存 `${TRIM_PKGETC}/credentials.key`，文件权限 0600；前端不回显已保存凭据，换浏览器或电脑登录同一账号即可恢复。
+- **连接配置服务端持久化**：按 fnOS 用户名隔离保存在应用数据目录 `${TRIM_PKGVAR}/users/{username}/`（目录 0700）；`connections.json` 仅存主机/端口/用户名/认证方式等元数据；可选保存密码或 SSH 私钥及口令，保存在 `credentials.json`，以 AES-256-GCM 加密（随机 nonce，AAD 绑定用户 UID 与连接 ID），每用户独立 32 字节密钥存 `credentials.key`，主机指纹存 `known_hosts`，文件权限 0600；前端不回显已保存凭据，换浏览器或电脑登录同一账号即可恢复。
 - **会话治理**：并发上限、输入输出限流、空闲与寿命超时、登录态租约、优雅回收；凭据不写日志、不自动开启 SSH、不默认提权。
 - **双架构 FPK**：面向 fnOS 应用中心手动安装，提供 x86_64 与 ARM64 安装包。
+- **升级自动迁移**：旧版全局 `${TRIM_PKGVAR}` 中按 UID 保存的连接配置与加密凭据在用户首次访问时懒迁移到 `${TRIM_PKGVAR}/users/{username}/`，凭据用每用户新密钥重新加密，迁移完成后清理旧文件与旧全局密钥；旧全局 `known_hosts` 仅迁移给管理员用户并在迁移后删除。
 - **卸载可选删除数据**：卸载向导可选择保留数据（默认，重装后可恢复连接配置与主机指纹）或删除全部应用数据（不可恢复）。
 
 ## 状态
@@ -95,15 +96,15 @@ Windows 可使用 `scripts-win\build-fpk.ps1` 原生构建 x86 包。完整说�
 浏览器 (Vue 3 + @xterm/xterm + Pinia)
   │  HTTPS + WebSocket  /app/niuterm
   ▼
-fnOS 统一网关 ── SO_PEERCRED (UID/GID) + X-Trim-Userid + X-Trim-Isadmin: true
+fnOS 统一网关 ── SO_PEERCRED (UID/GID) + X-Trim-Userid + X-Trim-Username + X-Trim-Isadmin
   │  Unix Socket  ${TRIM_APPDEST}/app.sock (0600 / 0660 with trusted GID)
   ▼
 niuterm 服务 (独立账户 niuterm，拒绝 root)
-  ├─ auth       对端凭证、管理员 Header、同源 Origin、60s 租约
+  ├─ auth       对端凭证、用户身份 Header、同源 Origin、60s 租约
   ├─ gateway    axum 托管 ui/ 静态资源、API 与 WebSocket
   ├─ protocol   WS 消息、seq/ACK 窗口、限流
   ├─ session    会话注册表、并发与速率限制、空闲/寿命超时、任务回收
-  ├─ store      连接元数据与加密凭据的服务端持久化（按 fnOS UID 隔离）
+  ├─ store      连接元数据与加密凭据的服务端持久化（按 fnOS 用户名隔离到应用数据目录）
   ├─ ssh        russh::client 主机指纹、认证、pty-req + shell、window-change
   └─ diag       结构化日志与诊断事件环
                         │
@@ -119,7 +120,7 @@ niuterm 服务 (独立账户 niuterm，拒绝 root)
 | `src/gateway`  | Unix Socket 上的 HTTP/1.1 服务（`.with_upgrades()` 保持 WS）；自动剥离网关前缀（`--base-path`，默认 `/app/niuterm`）、托管已安装 `ui/` 静态资源与 SPA fallback、`/ws` 双向桥接与租约/超时治理、`GET/PUT /api/connections`                                                               |
 | `src/protocol` | 与前端 `frontend/src/types/protocol.ts` 一一对应的 WS 消息、目标校验与令牌桶限流                                                                                                                                                                                                        |
 | `src/session`  | `SessionManager` 维护全局/每用户会话上限与取消令牌                                                                                                                                                                                                                                      |
-| `src/store`    | 在 `${TRIM_PKGVAR}/connections.json` 中按 `X-Trim-Userid` 保存连接元数据（原子写入、0600、≤30 条、字段白名单）；可选保存的密码 / SSH 私钥及口令以 AES-256-GCM 加密写入 `credentials.json`，随机 32 字节密钥存 `${TRIM_PKGETC}/credentials.key`（均 0600）；凭据输入字段只写不读、不回传 |
+| `src/store`    | 在应用数据目录 `${TRIM_PKGVAR}/users/{username}/` 中按 fnOS 用户名保存连接元数据（原子写入、0600、≤30 条、字段白名单）；可选保存的密码 / SSH 私钥及口令以 AES-256-GCM 加密写入 `credentials.json`，每用户独立 32 字节密钥存 `credentials.key`（均 0600；目录 0700）；凭据输入字段只写不读、不回传 |
 | `src/ssh`      | `russh` 客户端 Handler（TOFU `known_hosts` 与密钥变更拒绝、密码 / SSH 私钥 / 键盘交互认证）、PTY/Shell 通道、窗口变更与背压（15s × 3 保活）                                                                                                                                             |
 | `src/diag`     | 日志初始化与有界诊断事件环；禁止记录按键、密码、私钥、口令与终端输出                                                                                                                                                                                                                    |
 
@@ -140,7 +141,7 @@ niuterm 服务 (独立账户 niuterm，拒绝 root)
 ### 安全模型
 
 - 只监听 Unix Socket，无 TCP 终端端口；服务账户非 root。
-- 所有请求校验 `SO_PEERCRED` 对端 UID（默认仅信任 UID 0，真机核实后可配置 GID）、纯数字 `X-Trim-Userid`、`X-Trim-Isadmin: true`；WS 与续期校验同源 `Origin`。
+- 所有请求校验 `SO_PEERCRED` 对端 UID（默认仅信任 UID 0，真机核实后可配置 GID）、纯数字 `X-Trim-Userid`、白名单 `X-Trim-Username`（拒绝路径穿越）与 `X-Trim-Isadmin: true/false`；WS 与续期校验同源 `Origin`；用户目录 `${TRIM_PKGVAR}/users/{username}/` 隔离。
 - 页面 API 请求携带自定义 `X-Niuterm-Page: 1` 头（跨站请求会触发 CORS 预检而被拒绝），用于在网关改写 `Host`/`Origin` 时证明同源；WS 建连前先通过 `POST`/`GET /api/session` 换取 5 分钟有效、一次性、绑定 UID 的随机 token，经 `?token=` 随握手提交，避免网关改写 `Origin` 导致误拒。token 接口本身不依赖自定义头或改写后的 `Host`/`Origin`（响应无 CORS、跨站不可读，且仍需通过网关 `SO_PEERCRED` 与 `X-Trim-*` 校验），兼容网关剥离自定义请求头；前端取不到 token 时明确报错，不再发起无 token 的 WebSocket。
 - 登录态租约 60s，每 20s 提醒前端续期，5s 重试；租约过期即回收会话。
 - 主机指纹首次确认（TOFU），已知主机密钥变化拒绝。
@@ -150,7 +151,7 @@ niuterm 服务 (独立账户 niuterm，拒绝 root)
 ### 卸载与数据保留
 
 - `wizard/uninstall` 收集 `wizard_data_action`：`keep`（默认）或 `delete`。
-- `cmd/uninstall_init` 仅停止服务；`cmd/uninstall_callback` 仅在 `delete` 时清空 `${TRIM_PKGVAR}` 与 `${TRIM_PKGETC}` 内容（`connections.json`、`credentials.json`、`credentials.key`、`known_hosts`、日志等），保留 `keep` 时全部数据原样保留，重装后可恢复。
+- `cmd/uninstall_init` 仅停止服务；`cmd/uninstall_callback` 仅在 `delete` 时清空 `${TRIM_PKGVAR}` 与 `${TRIM_PKGETC}` 内容（各用户 `connections.json`、`credentials.json`、`credentials.key`、`known_hosts`、日志等），保留 `keep` 时全部数据原样保留，重装后可恢复。
 - 清理只删除 `${TRIM_PKGVAR}` 与 `${TRIM_PKGETC}` 下的内容，不删除系统管理的目录本身；路径为空、根目录或包含 `..` 时拒绝执行。
 
 ## 许可

@@ -14,11 +14,12 @@ pub struct Config {
     #[arg(long, default_value = "ui")]
     pub ui_dir: PathBuf,
 
-    /// Persistent private data directory (known_hosts, logs).
+    /// Persistent runtime data directory (`TRIM_PKGVAR`): logs, PID and
+    /// per-user stores under `users/{username}/`.
     #[arg(long, default_value = "app/var")]
     pub data_dir: PathBuf,
 
-    /// Persistent config directory (credential master key).
+    /// Persistent config directory (reserved).
     #[arg(long, default_value = "app/etc")]
     pub config_dir: PathBuf,
 

@@ -115,12 +115,12 @@ tests/accept_lifecycle.sh dist/Niuterm-1.2.0-x86.fpk x86
 | `cmd/main`                              | `start` / `stop` / `status` / `restart`；校验二进制与 `ui/index.html`，启动后等待 Socket 就绪，日志轮转 |
 | `cmd/install_init`                      | 安装前停止旧服务                                                                                        |
 | `cmd/install_callback`                  | 安装后重启服务加载新文件                                                                                |
-| `cmd/upgrade_init` / `upgrade_callback` | 升级前停止旧服务，升级后重启                                                                            |
+| `cmd/upgrade_init` / `upgrade_callback` | 升级前停止旧服务，升级后重启；旧版全局数据由服务在用户首次访问时按 UID 懒迁移到应用数据目录并清理旧文件                    |
 | `cmd/uninstall_init`                    | 卸载前停止服务                                                                                          |
-| `cmd/uninstall_callback`                | 仅在 `wizard_data_action=delete` 时清空 `${TRIM_PKGVAR}` 与 `${TRIM_PKGETC}` 内容                       |
+| `cmd/uninstall_callback`                | 仅在 `wizard_data_action=delete` 时清空 `${TRIM_PKGVAR}` 与 `${TRIM_PKGETC}` 内容              |
 | `cmd/config_init` / `config_callback`   | 应用配置变更占位回调                                                                                    |
 
-所有脚本使用 `TRIM_APPDEST`、`TRIM_PKGVAR`、`TRIM_PKGETC`、`TRIM_TEMP_LOGFILE`、`TRIM_APPNAME` 等标准环境变量；服务日志写入 `${TRIM_PKGVAR}/niuterm.log`，凭据主密钥写入 `${TRIM_PKGETC}/credentials.key`。
+所有脚本使用 `TRIM_APPDEST`、`TRIM_PKGVAR`、`TRIM_PKGETC`、`TRIM_TEMP_LOGFILE`、`TRIM_APPNAME` 等标准环境变量；服务日志写入 `${TRIM_PKGVAR}/niuterm.log`，个人连接配置、加密凭据、每用户密钥与主机指纹写入应用数据目录 `${TRIM_PKGVAR}/users/{username}/`。
 
 ## 发布检查清单
 
