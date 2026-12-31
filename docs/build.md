@@ -45,12 +45,12 @@ powershell -ExecutionPolicy Bypass -File scripts-win\build-fpk.ps1
 
 ## 版本管理
 
-当前版本 **1.2.0**。发版时同步修改：`VERSION`、`Cargo.toml` / `Cargo.lock`、`package.json` / `package-lock.json`、`frontend/package.json` / `frontend/package-lock.json`、`niuterm/manifest`，并更新 `CHANGELOG.md`。CI 在 `VERSION` 变更推送或 `v*` 标签时构建。
+当前版本 **1.3.0**。发版时同步修改：`VERSION`、`Cargo.toml` / `Cargo.lock`、`package.json` / `package-lock.json`、`frontend/package.json` / `frontend/package-lock.json`、`niuterm/manifest`，并更新 `CHANGELOG.md`。CI 在 `VERSION` 变更推送或 `v*` 标签时构建。
 
 ## 生命周期验收
 
 ```bash
-tests/accept_lifecycle.sh dist/Niuterm-1.2.0-x86.fpk x86
+tests/accept_lifecycle.sh dist/Niuterm-1.3.0-x86.fpk x86
 ```
 
 验证解包、install / upgrade / uninstall 流程、Socket 权限、HTTP 健康检查、带前缀 API、一次性 token 的 WS 升级、卸载数据保留 / 删除。需 bash 与支持 `--unix-socket` 的 curl。

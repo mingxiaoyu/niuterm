@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-30
+
+### Added
+
+- 开放所有 fnOS 用户使用；连接配置、加密凭据、每用户独立密钥与主机指纹按 fnOS 用户名隔离存储到 `${TRIM_PKGVAR}/users/{username}/`，用户之间互相不可见。
+- 旧版全局 `connections.json` / `credentials.json` 按 UID 在用户首次访问时懒迁移到个人目录，凭据使用新密钥重新加密，迁移完成后清理旧文件与旧全局密钥；旧全局 `known_hosts` 仅迁移给管理员用户并在迁移成功后删除。
+- 前端界面语言默认跟随 fnOS 系统语言，用户手动选择后保持本地偏好。
+- CI 增加生命周期验收脚本执行。
+
+### Changed
+
+- 禁用保存密码的版本（文件名不带 `-password-save`）不保存任何 SSH 凭据（磁盘或内存）：加载时清除已有持久化凭据，点击连接列表时弹窗选择认证方式（密码或 SSH 密钥）并输入一次性凭据，凭据仅用于当次 SSH 会话。
+- WebSocket 升级改为只认 `/api/session` 签发的一次性 token（缺失或无效即拒绝），移除对 FN Connect 系统域名（`fnos.net`、`5ddd.com`）的同源放行白名单；同源校验不再依赖 `Origin`/`Host` 比对兜底 WebSocket，信任从"特定域名"收敛到"一次已鉴权的会话"。
+
+### Fixed
+
+- 旧版凭据文件为空时（如 `credentials.json` 的 `users` 为空对象），迁移后仍正确删除该文件。
+
 ## [1.2.0] - 2026-12-29
 
 ### Added
@@ -67,3 +85,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [1.0.1]: https://github.com/mingxiaoyu/niuterm/releases/tag/v1.0.1
 [1.1.0]: https://github.com/mingxiaoyu/niuterm/releases/tag/v1.1.0
 [1.2.0]: https://github.com/mingxiaoyu/niuterm/releases/tag/v1.2.0
+[1.3.0]: https://github.com/mingxiaoyu/niuterm/releases/tag/v1.3.0
