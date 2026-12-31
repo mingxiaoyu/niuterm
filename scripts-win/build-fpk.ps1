@@ -70,12 +70,36 @@ function Get-CheckedDownload([string]$Url, [string]$Destination, [string]$Sha256
     }
 }
 
-function Ensure-Tools {
-    $script:zig = if ($env:ZIG) { $env:ZIG } else { Join-Path $tools 'ziglang\ziglang\zig.exe' }
-    if (-not (Test-Path -LiteralPath $script:zig -PathType Leaf)) {
-        $script:zig = Join-Path $tools 'zig\zig.exe'
+function Find-GlobalTool([string[]]$Names) {
+    foreach ($name in $Names) {
+        $cmd = Get-Command $name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($cmd -and (Test-Path -LiteralPath $cmd.Source -PathType Leaf)) { return $cmd.Source }
     }
-    if (-not (Test-Path -LiteralPath $script:zig -PathType Leaf)) {
+    return $null
+}
+
+function Resolve-Tool {
+    param(
+        [string]$EnvValue,
+        [string[]]$CommandNames,
+        [string[]]$LocalCandidates,
+        [scriptblock]$Install
+    )
+    if ($EnvValue -and (Test-Path -LiteralPath $EnvValue -PathType Leaf)) { return $EnvValue }
+    $global = Find-GlobalTool $CommandNames
+    if ($global) { return $global }
+    foreach ($candidate in $LocalCandidates) {
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+    }
+    return (& $Install)
+}
+
+function Ensure-Tools {
+    $script:zig = Resolve-Tool -EnvValue $env:ZIG -CommandNames @('zig.exe', 'zig') `
+        -LocalCandidates @(
+            (Join-Path $tools 'ziglang\ziglang\zig.exe'),
+            (Join-Path $tools 'zig\zig.exe')
+        ) -Install {
         $zigZip = Join-Path $tools 'zig-0.14.1-windows-x86_64.zip'
         Get-CheckedDownload 'https://ziglang.org/download/0.14.1/zig-x86_64-windows-0.14.1.zip' $zigZip `
             '554f5378228923ffd558eac35e21af020c73789d87afeabf4bfd16f2e6feed2c'
@@ -88,23 +112,25 @@ function Ensure-Tools {
         if (Test-Path $dest) { Remove-Item $dest -Recurse -Force }
         Move-Item -LiteralPath $exe.Directory.FullName -Destination $dest
         Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
-        $script:zig = Join-Path $dest 'zig.exe'
+        return (Join-Path $dest 'zig.exe')
     }
 
-    $script:cargoZigbuild = if ($env:CARGO_ZIGBUILD) { $env:CARGO_ZIGBUILD } else { Join-Path $tools 'cargo-zigbuild\cargo-zigbuild.exe' }
-    if (-not (Test-Path -LiteralPath $script:cargoZigbuild -PathType Leaf)) {
+    $script:cargoZigbuild = Resolve-Tool -EnvValue $env:CARGO_ZIGBUILD -CommandNames @('cargo-zigbuild.exe', 'cargo-zigbuild') `
+        -LocalCandidates @((Join-Path $tools 'cargo-zigbuild\cargo-zigbuild.exe')) -Install {
         $zip = Join-Path $tools 'cargo-zigbuild-windows.zip'
         Get-CheckedDownload 'https://github.com/rust-cross/cargo-zigbuild/releases/download/v0.25.1/cargo-zigbuild-x86_64-pc-windows-msvc.zip' $zip `
             '41f3d0b3c155c14d601e2c7a599b588de9e5b7a7ba57021a789d6b5164ba255a'
         Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $tools 'cargo-zigbuild') -Force
-        $script:cargoZigbuild = Join-Path $tools 'cargo-zigbuild\cargo-zigbuild.exe'
+        return (Join-Path $tools 'cargo-zigbuild\cargo-zigbuild.exe')
     }
 
-    $script:fnpack = if ($env:FNPACK) { $env:FNPACK } else { Join-Path $tools 'fnpack.exe' }
-    if (-not (Test-Path -LiteralPath $script:fnpack -PathType Leaf)) {
-        Get-CheckedDownload 'https://static2.fnnas.com/fnpack/fnpack-1.3.4-windows-amd64' $script:fnpack `
+    $script:fnpack = Resolve-Tool -EnvValue $env:FNPACK -CommandNames @('fnpack.exe', 'fnpack') `
+        -LocalCandidates @((Join-Path $tools 'fnpack.exe')) -Install {
+        Get-CheckedDownload 'https://static2.fnnas.com/fnpack/fnpack-1.3.4-windows-amd64' (Join-Path $tools 'fnpack.exe') `
             '26c2b71a39c6dd27f466caac9798976d9e20e415e379087f7dbda6f28dd60dea'
+        return (Join-Path $tools 'fnpack.exe')
     }
+
     foreach ($p in @($script:zig, $script:cargoZigbuild, $script:fnpack)) {
         if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "Required tool not found: $p" }
     }
