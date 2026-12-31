@@ -12,7 +12,6 @@ const emit = defineEmits<{
   new: []
 }>()
 
-const passwordSaveEnabled = __PASSWORD_SAVE_ENABLED__
 const connections = useConnectionStore()
 const renamingId = ref<string | null>(null)
 const renameDraft = ref('')
@@ -170,9 +169,7 @@ onBeforeUnmount(() => {
             <span class="name">
               <span class="item-name">{{ item.name }}</span>
               <span class="tag">{{ item.authMethod === 'key' ? t('conn.tagKey') : t('conn.tagPassword') }}</span>
-              <span v-if="passwordSaveEnabled && item.hasPassword" class="tag cred">{{
-                t('conn.tagSavedPassword')
-              }}</span>
+              <span v-if="item.hasPassword" class="tag cred">{{ t('conn.tagSavedPassword') }}</span>
               <span v-if="item.hasPrivateKey" class="tag cred">{{ t('conn.tagSavedKey') }}</span>
               <span v-if="item.locked" class="tag">{{ t('conn.tagLocked') }}</span>
             </span>

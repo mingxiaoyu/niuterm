@@ -39,24 +39,35 @@ const hostInput = ref<HTMLInputElement | null>(null)
 const importInput = ref<HTMLInputElement | null>(null)
 const keyFileInput = ref<HTMLInputElement | null>(null)
 
+interface CredentialPromptState {
+  connection: ConnectionConfig
+  authMethod: AuthMethod
+  password: string
+  privateKey: string
+  keyPassphrase: string
+}
+
+const credentialPrompt = ref<CredentialPromptState | null>(null)
+const credentialPromptError = ref('')
+const credentialPromptInput = ref<HTMLInputElement | HTMLTextAreaElement | null>(null)
+const credentialPromptKeyFileInput = ref<HTMLInputElement | null>(null)
+
 let messageTimer: number | undefined
 
 const formValidation = computed(() => validateTarget(host.value, Number(port.value), username.value))
 
-const canSaveCredential = computed(() => passwordSaveEnabled || authMethod.value === 'key')
+const canSaveCredential = computed(() => passwordSaveEnabled)
 
 const editingConnection = computed(() => (editingId.value ? connections.findById(editingId.value) : undefined))
 
 const hasSavedCredential = computed(() => {
   const current = editingConnection.value
   if (!current) return false
-  return authMethod.value === 'key' ? current.hasPrivateKey : passwordSaveEnabled && current.hasPassword
+  return authMethod.value === 'key' ? current.hasPrivateKey : current.hasPassword
 })
 
 const passwordPlaceholder = computed(() =>
-  passwordSaveEnabled && editingConnection.value?.hasPassword
-    ? t('app.passwordSavedPlaceholder')
-    : t('app.passwordPlaceholder'),
+  editingConnection.value?.hasPassword ? t('app.passwordSavedPlaceholder') : t('app.passwordPlaceholder'),
 )
 
 const privateKeyPlaceholder = computed(() =>
@@ -132,7 +143,7 @@ function resetForm(): void {
   password.value = ''
   privateKey.value = ''
   keyPassphrase.value = ''
-  saveCredential.value = passwordSaveEnabled
+  saveCredential.value = true
   clearCredential.value = false
   editingId.value = null
   formError.value = ''
@@ -179,6 +190,115 @@ function openTab(connection: ConnectionConfig, credential?: OneTimeCredential): 
   sidebarOpen.value = false
   formError.value = ''
   return true
+}
+
+function openConnection(connection: ConnectionConfig): void {
+  const existing = terminals.tabs.find((tab) => tab.connectionId === connection.id)
+  if (existing) {
+    terminals.setActive(existing.id)
+    return
+  }
+  if (!passwordSaveEnabled) {
+    openCredentialPrompt(connection)
+    return
+  }
+  openTab(connection)
+}
+
+function openCredentialPrompt(connection: ConnectionConfig): void {
+  credentialPromptError.value = ''
+  credentialPrompt.value = {
+    connection,
+    authMethod: connection.authMethod,
+    password: '',
+    privateKey: '',
+    keyPassphrase: '',
+  }
+  sidebarOpen.value = false
+  void nextTick(() => credentialPromptInput.value?.focus())
+}
+
+function closeCredentialPrompt(): void {
+  credentialPrompt.value = null
+  credentialPromptError.value = ''
+}
+
+function selectPromptAuth(method: AuthMethod): void {
+  if (!credentialPrompt.value || credentialPrompt.value.authMethod === method) return
+  credentialPrompt.value.authMethod = method
+  credentialPromptError.value = ''
+  void nextTick(() => credentialPromptInput.value?.focus())
+}
+
+function triggerPromptKeyImport(): void {
+  const input = credentialPromptKeyFileInput.value
+  if (!input) return
+  input.value = ''
+  input.click()
+}
+
+async function onPromptKeyFileSelected(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file || !credentialPrompt.value) return
+  if (file.size > LIMITS.maxPrivateKeyLen) {
+    credentialPromptError.value = t('errors.keyFileTooLong')
+    return
+  }
+  try {
+    const text = await file.text()
+    if (text.length > LIMITS.maxPrivateKeyLen) {
+      credentialPromptError.value = t('errors.keyFileTooLong')
+      return
+    }
+    if (!text.trim()) {
+      credentialPromptError.value = t('errors.keyFileEmpty')
+      return
+    }
+    credentialPrompt.value.privateKey = text.trim()
+    credentialPromptError.value = ''
+  } catch {
+    credentialPromptError.value = t('errors.readKeyFailed')
+  }
+}
+
+function submitCredentialPrompt(): void {
+  const prompt = credentialPrompt.value
+  if (!prompt) return
+  let credential: OneTimeCredential
+  if (prompt.authMethod === 'password') {
+    if (!prompt.password) {
+      credentialPromptError.value = t('errors.passwordRequired')
+      return
+    }
+    if (prompt.password.length > LIMITS.maxAuthResponseLen) {
+      credentialPromptError.value = t('errors.passwordTooLong')
+      return
+    }
+    credential = { password: prompt.password }
+  } else {
+    const key = prompt.privateKey.trim()
+    if (!key) {
+      credentialPromptError.value = t('errors.keyRequired')
+      return
+    }
+    if (prompt.keyPassphrase.length > LIMITS.maxAuthResponseLen) {
+      credentialPromptError.value = t('errors.passphraseTooLong')
+      return
+    }
+    if (key.length > LIMITS.maxPrivateKeyLen) {
+      credentialPromptError.value = t('errors.keyTooLong')
+      return
+    }
+    credential = {
+      privateKey: key,
+      ...(prompt.keyPassphrase ? { keyPassphrase: prompt.keyPassphrase } : {}),
+    }
+  }
+  credentialPromptError.value = ''
+  const config: ConnectionConfig = { ...prompt.connection, authMethod: prompt.authMethod }
+  if (openTab(config, credential)) closeCredentialPrompt()
 }
 
 function buildInput(): ConnectionInput {
@@ -254,13 +374,24 @@ async function submitConnect(): Promise<void> {
     setFormError(validation.error)
     return
   }
-  const secretError = validateSecrets(true)
+  const secretError = validateSecrets(passwordSaveEnabled)
   if (secretError) {
     setFormError(secretError)
     return
   }
   const existing = connections.findByTarget(validation.host, validation.port, validation.username)
   if (existing) {
+    if (!passwordSaveEnabled) {
+      const credential = formCredential()
+      const config: ConnectionConfig = { ...existing, authMethod: authMethod.value }
+      if (credential) {
+        if (openTab(config, credential)) resetForm()
+        return
+      }
+      resetForm()
+      openCredentialPrompt(config)
+      return
+    }
     const typed = formCredential()
     const credential = typed && existing.authMethod === authMethod.value ? typed : undefined
     if (openTab(existing, credential)) resetForm()
@@ -272,6 +403,11 @@ async function submitConnect(): Promise<void> {
     setFormError(added.error)
     return
   }
+  if (!passwordSaveEnabled && !oneTime) {
+    resetForm()
+    openCredentialPrompt(added.config)
+    return
+  }
   if (openTab(added.config, oneTime)) resetForm()
 }
 
@@ -281,7 +417,7 @@ async function submitSave(): Promise<void> {
     setFormError(validation.error)
     return
   }
-  const secretError = validateSecrets(true)
+  const secretError = validateSecrets(passwordSaveEnabled)
   if (secretError) {
     setFormError(secretError)
     return
@@ -396,7 +532,7 @@ watch(authMethod, () => {
   password.value = ''
   privateKey.value = ''
   keyPassphrase.value = ''
-  saveCredential.value = canSaveCredential.value
+  saveCredential.value = true
   clearCredential.value = false
 })
 
@@ -406,6 +542,11 @@ watch([name, host, port, username, authMethod, password, privateKey, keyPassphra
 
 function onKeydown(event: KeyboardEvent): void {
   if (event.key !== 'Escape') return
+  if (credentialPrompt.value) {
+    event.preventDefault()
+    closeCredentialPrompt()
+    return
+  }
   if (formOpen.value) {
     event.preventDefault()
     closeForm()
@@ -475,7 +616,7 @@ onBeforeUnmount(() => {
     <div class="body">
       <div v-if="sidebarOpen" class="sidebar-backdrop" @click="closeSidebar" />
       <aside class="sidebar" :class="{ open: sidebarOpen }">
-        <ConnectionManager @open="openTab" @edit="startEdit" @new="openCreateForm" />
+        <ConnectionManager @open="openConnection" @edit="startEdit" @new="openCreateForm" />
       </aside>
 
       <main class="workspace">
@@ -639,10 +780,7 @@ onBeforeUnmount(() => {
               </label>
               <span v-else class="credential-hint">{{ t('app.passwordSaveDisabled') }}</span>
               <label
-                v-if="
-                  editingId &&
-                  ((passwordSaveEnabled && editingConnection?.hasPassword) || editingConnection?.hasPrivateKey)
-                "
+                v-if="editingId && (editingConnection?.hasPassword || editingConnection?.hasPrivateKey)"
                 class="chk"
               >
                 <input v-model="clearCredential" type="checkbox" @change="onClearCredentialChange" />
@@ -678,6 +816,110 @@ onBeforeUnmount(() => {
                 {{ t('app.connect') }}
               </button>
             </template>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <div v-if="credentialPrompt" class="overlay" @click.self="closeCredentialPrompt">
+      <div class="modal" role="dialog" aria-modal="true" :aria-label="t('app.credentialPromptTitle')">
+        <h3>{{ t('app.credentialPromptTitle') }}</h3>
+        <p class="credential-prompt-desc">
+          {{
+            t('app.credentialPromptDesc', {
+              target: formatTarget(
+                credentialPrompt.connection.host,
+                credentialPrompt.connection.port,
+                credentialPrompt.connection.username,
+              ),
+            })
+          }}
+        </p>
+        <form @submit.prevent="submitCredentialPrompt">
+          <div class="grid">
+            <div class="full">
+              <label class="f">{{ t('app.authMethod') }}</label>
+              <div class="seg" role="group" :aria-label="t('app.authMethod')">
+                <button
+                  type="button"
+                  :class="{ on: credentialPrompt.authMethod === 'password' }"
+                  @click="selectPromptAuth('password')"
+                >
+                  {{ t('app.authPassword') }}
+                </button>
+                <button
+                  type="button"
+                  :class="{ on: credentialPrompt.authMethod === 'key' }"
+                  @click="selectPromptAuth('key')"
+                >
+                  {{ t('app.authKey') }}
+                </button>
+              </div>
+            </div>
+            <div v-if="credentialPrompt.authMethod === 'password'" class="full">
+              <label class="f" for="prompt-password">{{ t('app.authPassword') }}</label>
+              <input
+                id="prompt-password"
+                ref="credentialPromptInput"
+                v-model="credentialPrompt.password"
+                type="password"
+                autocomplete="off"
+                maxlength="4096"
+                :placeholder="t('app.passwordPromptPlaceholder')"
+                @input="credentialPromptError = ''"
+              />
+            </div>
+            <template v-else>
+              <div class="full">
+                <div class="field-head">
+                  <label class="f" for="prompt-key">{{ t('app.keyLabel') }}</label>
+                  <button type="button" class="link-btn" @click="triggerPromptKeyImport">
+                    {{ t('app.importKeyFile') }}
+                  </button>
+                </div>
+                <textarea
+                  id="prompt-key"
+                  ref="credentialPromptInput"
+                  v-model="credentialPrompt.privateKey"
+                  class="key-input"
+                  rows="3"
+                  autocomplete="off"
+                  spellcheck="false"
+                  :placeholder="t('app.keyPlaceholder')"
+                  @input="credentialPromptError = ''"
+                />
+              </div>
+              <div class="full">
+                <label class="f" for="prompt-passphrase">{{ t('app.passphraseLabel') }}</label>
+                <input
+                  id="prompt-passphrase"
+                  v-model="credentialPrompt.keyPassphrase"
+                  type="password"
+                  autocomplete="off"
+                  maxlength="4096"
+                  :placeholder="t('app.passphrasePlaceholder')"
+                  @input="credentialPromptError = ''"
+                />
+              </div>
+            </template>
+          </div>
+          <input
+            ref="credentialPromptKeyFileInput"
+            class="file-input"
+            type="file"
+            accept=".pem,.key,.ppk,.txt,text/plain"
+            aria-hidden="true"
+            tabindex="-1"
+            @change="onPromptKeyFileSelected"
+          />
+          <p v-if="credentialPromptError" class="form-error" role="alert">
+            {{ credentialPromptError }}
+          </p>
+          <div class="foot">
+            <button type="button" @click="closeCredentialPrompt">{{ t('common.cancel') }}</button>
+            <button type="submit" class="primary">
+              {{ t('app.connect') }}
+            </button>
           </div>
         </form>
       </div>
@@ -986,6 +1228,12 @@ onBeforeUnmount(() => {
 .modal h3 {
   margin: 0 0 16px;
   font-size: 17px;
+}
+.credential-prompt-desc {
+  margin: -8px 0 14px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
 }
 .grid {
   display: grid;
