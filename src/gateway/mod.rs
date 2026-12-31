@@ -37,6 +37,7 @@ use tokio::sync::{Mutex, oneshot};
 use tokio::time;
 #[cfg(unix)]
 use tower::Service;
+#[cfg(unix)]
 use tracing::warn;
 
 use crate::auth::AuthenticatedUser;
@@ -46,7 +47,7 @@ use crate::config::Config;
 use crate::diag::{DiagEvent, EventLog};
 use crate::protocol::{self, AuthMethod, ClientMessage, ServerMessage, TokenBucket, limits};
 use crate::session::SessionManager;
-use crate::ssh::{self, AttachedSession, KnownHosts, PromptBridge, SshError};
+use crate::ssh::{self, AttachedSession, PromptBridge, SshError, UserKnownHosts};
 use crate::store::{ConnectionStore, Credential, PASSWORD_SAVE_ENABLED, SavedConnection};
 
 #[cfg_attr(not(unix), allow(dead_code))]
@@ -64,19 +65,16 @@ pub struct AppState {
     pub cfg: Arc<Config>,
     pub sessions: Arc<SessionManager>,
     pub events: Arc<EventLog>,
-    pub known_hosts: KnownHosts,
+    pub known_hosts: UserKnownHosts,
     pub connections: ConnectionStore,
     ws_tokens: Mutex<HashMap<String, WsToken>>,
 }
 
 impl AppState {
     pub fn new(cfg: Arc<Config>) -> Self {
-        let path = ssh::known_hosts_path(&cfg);
-        let known_hosts = KnownHosts::load(&path).unwrap_or_else(|err| {
-            warn!(%err, "failed to load known_hosts, starting with empty trust store");
-            KnownHosts::empty(path)
-        });
-        let connections = ConnectionStore::new(&cfg.data_dir, &cfg.config_dir);
+        let users_dir = cfg.data_dir.join("users");
+        let known_hosts = UserKnownHosts::with_legacy(&users_dir, cfg.data_dir.join("known_hosts"));
+        let connections = ConnectionStore::with_legacy(&users_dir, &cfg.data_dir, &cfg.config_dir);
         Self {
             cfg,
             sessions: Arc::new(SessionManager::new()),
@@ -181,7 +179,7 @@ async fn session_confirm(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthenticatedUser>,
 ) -> Response {
-    match state.issue_ws_token(user.0).await {
+    match state.issue_ws_token(user.uid).await {
         Some(token) => json_no_store(serde_json::json!({ "token": token })),
         None => (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -206,7 +204,7 @@ async fn get_connections(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthenticatedUser>,
 ) -> Response {
-    let connections = state.connections.list(user.0).await;
+    let connections = state.connections.list(user.uid, &user.username).await;
     json_no_store(ConnectionsResponse { connections })
 }
 
@@ -215,7 +213,11 @@ async fn put_connections(
     Extension(user): Extension<AuthenticatedUser>,
     Json(payload): Json<ConnectionsPayload>,
 ) -> Response {
-    match state.connections.replace(user.0, payload.connections).await {
+    match state
+        .connections
+        .replace(user.uid, &user.username, payload.connections)
+        .await
+    {
         Ok(connections) => json_no_store(ConnectionsResponse { connections }),
         Err(err) => (
             StatusCode::BAD_REQUEST,
@@ -260,10 +262,17 @@ async fn forget_host_key(
         Err(err) => return bad_request(err.to_string()),
     };
     let target = format!("{host}:{port}");
-    match state.known_hosts.forget(&target) {
+    let known_hosts = match state
+        .known_hosts
+        .for_user_migrating(&user.username, user.is_admin)
+    {
+        Ok(known_hosts) => known_hosts,
+        Err(err) => return bad_request(err),
+    };
+    match known_hosts.forget(&target) {
         Ok(cleared) => {
             if cleared {
-                state.record(user.0, None, format!("host key cleared for {target}"));
+                state.record(user.uid, None, format!("host key cleared for {target}"));
             }
             json_no_store(ForgetHostKeyResponse { target, cleared })
         }
@@ -334,26 +343,36 @@ async fn auth_middleware(
         Some(token) => state.peek_ws_token(token).await,
         None => None,
     };
+    // WebSocket upgrades are authenticated solely by the single-use token minted
+    // by `/api/session` (issued only after a fully authenticated same-origin
+    // request). The fnOS gateway rewrites Host/Origin, so no Origin comparison
+    // can prove same-origin at upgrade time; a missing/invalid token is rejected
+    // here (fail-closed) rather than trusting any domain allowlist.
+    if is_websocket && ws_token_uid.is_none() {
+        warn!(uid = cred.uid, path = %req.uri().path(), "ws upgrade without valid token");
+        state.record(cred.uid, None, "auth rejected: ws missing or invalid token");
+        return (StatusCode::FORBIDDEN, "forbidden: missing session token").into_response();
+    }
     let skip_origin = !fetch_blocked && (page_request || session_request || ws_token_uid.is_some());
     let result = verify_request(
         &cred,
         &state.cfg,
         header_str(&headers, "x-trim-userid"),
         header_str(&headers, "x-trim-isadmin"),
+        header_str(&headers, "x-trim-username"),
         header_str(&headers, header::ORIGIN.as_str()),
         header_str(&headers, header::HOST.as_str()),
         header_str(&headers, "sec-fetch-site"),
-        is_websocket,
         skip_origin,
     );
     match result {
-        Ok(uid) => {
+        Ok(user) => {
             if let Some(token) = ws_token.as_deref()
                 && ws_token_uid.is_some()
-                && state.take_ws_token(token).await != Some(uid)
+                && state.take_ws_token(token).await != Some(user.uid)
             {
-                warn!(uid, "ws token user mismatch or already used");
-                state.record(uid, None, "auth rejected: ws token mismatch or reused");
+                warn!(uid = user.uid, "ws token user mismatch or already used");
+                state.record(user.uid, None, "auth rejected: ws token mismatch or reused");
                 return (
                     StatusCode::FORBIDDEN,
                     "forbidden: session token user mismatch",
@@ -361,7 +380,7 @@ async fn auth_middleware(
                     .into_response();
             }
             let mut req = req;
-            req.extensions_mut().insert(AuthenticatedUser(uid));
+            req.extensions_mut().insert(user);
             next.run(req).await
         }
         Err(err) => {
@@ -389,7 +408,11 @@ async fn noop_auth_middleware(
     next: Next,
 ) -> Response {
     state.record(0, None, "non-unix dev request");
-    req.extensions_mut().insert(AuthenticatedUser(0));
+    req.extensions_mut().insert(AuthenticatedUser {
+        uid: 0,
+        username: "local".to_owned(),
+        is_admin: true,
+    });
     next.run(req).await
 }
 
@@ -617,6 +640,7 @@ struct ResolvedAuth {
 async fn resolve_auth(
     state: &AppState,
     uid: u32,
+    username: &str,
     hello: &mut HelloRequest,
 ) -> Result<ResolvedAuth, &'static str> {
     // Resolve authentication settings. A saved connection id may only be used
@@ -627,7 +651,7 @@ async fn resolve_auth(
     let mut private_key = hello.private_key.take();
     let mut key_passphrase = hello.key_passphrase.take();
     if let Some(connection_id) = hello.connection_id.as_deref() {
-        let Some(saved) = state.connections.find(uid, connection_id).await else {
+        let Some(saved) = state.connections.find(uid, username, connection_id).await else {
             return Err("连接配置不存在");
         };
         if !saved.host.eq_ignore_ascii_case(&hello.host)
@@ -636,31 +660,43 @@ async fn resolve_auth(
         {
             return Err("连接配置与目标不匹配");
         }
-        auth_method = saved.auth_method;
-        match auth_method {
-            AuthMethod::Password => {
-                if PASSWORD_SAVE_ENABLED
-                    && password.is_none()
-                    && let Some(Credential::Password {
-                        password: stored_password,
-                    }) = state.connections.credential(uid, connection_id).await
-                {
-                    password = Some(stored_password);
+        if PASSWORD_SAVE_ENABLED {
+            auth_method = saved.auth_method;
+            match auth_method {
+                AuthMethod::Password => {
+                    if password.is_none()
+                        && let Some(Credential::Password {
+                            password: stored_password,
+                        }) = state
+                            .connections
+                            .credential(uid, username, connection_id)
+                            .await
+                    {
+                        password = Some(stored_password);
+                    }
                 }
-            }
-            AuthMethod::Key => {
-                if private_key.is_none()
-                    && let Some(Credential::PrivateKey {
-                        private_key: stored_key,
-                        passphrase: stored_passphrase,
-                    }) = state.connections.credential(uid, connection_id).await
-                {
-                    private_key = Some(stored_key);
-                    if key_passphrase.is_none() {
-                        key_passphrase = stored_passphrase;
+                AuthMethod::Key => {
+                    if private_key.is_none()
+                        && let Some(Credential::PrivateKey {
+                            private_key: stored_key,
+                            passphrase: stored_passphrase,
+                        }) = state
+                            .connections
+                            .credential(uid, username, connection_id)
+                            .await
+                    {
+                        private_key = Some(stored_key);
+                        if key_passphrase.is_none() {
+                            key_passphrase = stored_passphrase;
+                        }
                     }
                 }
             }
+        } else if hello.auth_method.is_none() {
+            // No-save build: the connect dialog may choose password or key
+            // independently of the stored metadata; default to metadata only
+            // when the client did not specify an auth method.
+            auth_method = saved.auth_method;
         }
     }
     Ok(ResolvedAuth {
@@ -672,7 +708,9 @@ async fn resolve_auth(
 }
 
 async fn handle_ws(ws: WebSocket, state: Arc<AppState>, user: AuthenticatedUser) {
-    let uid = user.0;
+    let uid = user.uid;
+    let gateway_username = user.username;
+    let gateway_is_admin = user.is_admin;
     let (mut ws_tx, mut ws_rx) = ws.split();
 
     let Some(mut hello) = read_hello(&mut ws_tx, &mut ws_rx).await else {
@@ -684,7 +722,7 @@ async fn handle_ws(ws: WebSocket, state: Arc<AppState>, user: AuthenticatedUser)
         password,
         private_key,
         key_passphrase,
-    } = match resolve_auth(&state, uid, &mut hello).await {
+    } = match resolve_auth(&state, uid, &gateway_username, &mut hello).await {
         Ok(auth) => auth,
         Err(reason) => {
             close_ws(&mut ws_tx, reason).await;
@@ -706,12 +744,23 @@ async fn handle_ws(ws: WebSocket, state: Arc<AppState>, user: AuthenticatedUser)
         session.cancel.clone(),
     );
 
+    let known_hosts = match state
+        .known_hosts
+        .for_user_migrating(&gateway_username, gateway_is_admin)
+    {
+        Ok(known_hosts) => known_hosts,
+        Err(reason) => {
+            close_ws(&mut ws_tx, reason).await;
+            return;
+        }
+    };
+
     let (bridge, mut prompt_rx) = PromptBridge::new();
     let reject_reason: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
 
     let (connect_tx, mut connect_rx) = oneshot::channel::<Result<AttachedSession, SshError>>();
     let connect_task = tokio::spawn({
-        let known_hosts = state.known_hosts.clone();
+        let known_hosts = known_hosts.clone();
         let bridge = bridge.clone();
         let cancel = session.cancel.clone();
         let reject_reason = reject_reason.clone();
@@ -1045,18 +1094,26 @@ mod tests {
             conf.path().to_str().unwrap(),
         ]);
         let state = Arc::new(AppState::new(Arc::new(cfg)));
-        state
-            .known_hosts
-            .trust("a.example:22", "SHA256:AAA")
-            .unwrap();
-        state
-            .known_hosts
-            .trust("b.example:22", "SHA256:BBB")
-            .unwrap();
+        let users_dir = dir.path().join("users");
+        let alice_hosts = state.known_hosts.for_user("alice").unwrap();
+        assert!(users_dir.join("alice").is_dir());
+        alice_hosts.trust("a.example:22", "SHA256:AAA").unwrap();
+        alice_hosts.trust("b.example:22", "SHA256:BBB").unwrap();
+        assert!(users_dir.join("alice").join("known_hosts").is_file());
+        let bob_hosts = state.known_hosts.for_user("bob").unwrap();
+        assert_eq!(
+            bob_hosts.status("a.example:22", "SHA256:AAA"),
+            HostKeyStatus::Unknown
+        );
+        let alice = AuthenticatedUser {
+            uid: 1000,
+            username: "alice".to_owned(),
+            is_admin: true,
+        };
 
         let response = forget_host_key(
             State(state.clone()),
-            Extension(AuthenticatedUser(1000)),
+            Extension(alice.clone()),
             Json(ForgetHostKeyPayload {
                 host: "a.example".into(),
                 port: 22,
@@ -1065,17 +1122,17 @@ mod tests {
         .await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(
-            state.known_hosts.status("a.example:22", "SHA256:AAA"),
+            alice_hosts.status("a.example:22", "SHA256:AAA"),
             HostKeyStatus::Unknown
         );
         assert_eq!(
-            state.known_hosts.status("b.example:22", "SHA256:BBB"),
+            alice_hosts.status("b.example:22", "SHA256:BBB"),
             HostKeyStatus::Known
         );
 
         let invalid = forget_host_key(
             State(state),
-            Extension(AuthenticatedUser(1000)),
+            Extension(alice),
             Json(ForgetHostKeyPayload {
                 host: "a.example".into(),
                 port: 0,

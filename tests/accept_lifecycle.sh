@@ -22,10 +22,12 @@ WORK="$ROOT_TMP/run"
 TARGET="$WORK/var/apps/niuterm/target"
 VAR="$WORK/var/apps/niuterm/var"
 CONF="$WORK/var/apps/niuterm/etc"
+USERS="$VAR/users"
 SOCK="$TARGET/app.sock"
 PID_FILE="$VAR/niuterm.pid"
 LOG_FILE="$VAR/niuterm.log"
 UID_NOW="$(id -u)"
+USER_NAME="niutermtest"
 pass_count=0
 
 export TRIM_APPNAME=niuterm
@@ -88,35 +90,35 @@ expect_running() {
   [ "$mode" = "600" ] || fail "$1: socket mode is $mode, expected 600"
   local body
   body="$(curl -fsS --max-time 5 --unix-socket "$SOCK" \
-    -H "X-Trim-Userid: $UID_NOW" -H "X-Trim-Isadmin: true" \
+    -H "X-Trim-Userid: $UID_NOW" -H "X-Trim-Isadmin: true" -H "X-Trim-Username: $USER_NAME" \
     http://localhost/api/health)"
   [ "$body" = "ok" ] || fail "$1: /api/health returned '$body'"
   body="$(curl -fsS --max-time 5 --unix-socket "$SOCK" \
-    -H "X-Trim-Userid: $UID_NOW" -H "X-Trim-Isadmin: true" \
+    -H "X-Trim-Userid: $UID_NOW" -H "X-Trim-Isadmin: true" -H "X-Trim-Username: $USER_NAME" \
     http://localhost/app/niuterm/api/health)"
   [ "$body" = "ok" ] || fail "$1: prefixed /app/niuterm/api/health returned '$body'"
   local session
   session="$(curl -fsS --max-time 5 --unix-socket "$SOCK" -X POST \
-    -H "X-Trim-Userid: $UID_NOW" -H "X-Trim-Isadmin: true" \
+    -H "X-Trim-Userid: $UID_NOW" -H "X-Trim-Isadmin: true" -H "X-Trim-Username: $USER_NAME" \
     -H "Origin: http://rewritten.invalid" \
     http://localhost/api/session)"
   printf '%s' "$session" | grep -q '"token":"[0-9a-f]\{64\}"' \
     || fail "$1: POST /api/session without page header failed: $session"
   session="$(curl -fsS --max-time 5 --unix-socket "$SOCK" \
-    -H "X-Trim-Userid: $UID_NOW" -H "X-Trim-Isadmin: true" \
+    -H "X-Trim-Userid: $UID_NOW" -H "X-Trim-Isadmin: true" -H "X-Trim-Username: $USER_NAME" \
     -H "Origin: http://rewritten.invalid" \
     http://localhost/api/session)"
   printf '%s' "$session" | grep -q '"token":"[0-9a-f]\{64\}"' \
     || fail "$1: GET /api/session failed: $session"
   session="$(curl -fsS --max-time 5 --unix-socket "$SOCK" -X POST \
-    -H "X-Trim-Userid: $UID_NOW" -H "X-Trim-Isadmin: true" \
+    -H "X-Trim-Userid: $UID_NOW" -H "X-Trim-Isadmin: true" -H "X-Trim-Username: $USER_NAME" \
     -H "Origin: http://rewritten.invalid" \
     http://localhost/app/niuterm/api/session)"
   printf '%s' "$session" | grep -q '"token":"[0-9a-f]\{64\}"' \
     || fail "$1: prefixed /app/niuterm/api/session failed: $session"
   local index
   index="$(curl -fsS --max-time 5 --unix-socket "$SOCK" \
-    -H "X-Trim-Userid: $UID_NOW" -H "X-Trim-Isadmin: true" \
+    -H "X-Trim-Userid: $UID_NOW" -H "X-Trim-Isadmin: true" -H "X-Trim-Username: $USER_NAME" \
     http://localhost/app/niuterm/)"
   printf '%s' "$index" | grep -q '<div id="app">' || fail "$1: index.html not served"
   if command -v ss >/dev/null 2>&1; then
@@ -138,36 +140,50 @@ expect_stopped "before install"
 "$TARGET/cmd/install_callback" || fail "install_callback failed"
 expect_running "after install"
 [ -s "$LOG_FILE" ] || fail "log file missing or empty: $LOG_FILE"
-[ -f "$CONF/credentials.key" ] || fail "credential key missing in config dir: $CONF/credentials.key"
+[ ! -e "$CONF/credentials.key" ] || fail "credential key should not be stored in config dir"
 [ ! -e "$VAR/credentials.key" ] || fail "credential key should not be stored in data dir"
 pass "install_init / install_callback"
 
 echo "==> Prefixed API save/load and WebSocket upgrade"
 payload='{"connections":[{"id":"probe-1","name":"probe","host":"127.0.0.1","port":22,"username":"tester","locked":false,"createdAt":1,"updatedAt":1}]}'
 saved="$(curl -fsS --max-time 5 --unix-socket "$SOCK" -X PUT \
-  -H "X-Trim-Userid: $UID_NOW" -H "X-Trim-Isadmin: true" \
+  -H "X-Trim-Userid: $UID_NOW" -H "X-Trim-Isadmin: true" -H "X-Trim-Username: $USER_NAME" \
   -H "X-Niuterm-Page: 1" -H "Content-Type: application/json" \
   --data-binary "$payload" \
   http://localhost/app/niuterm/api/connections)"
 printf '%s' "$saved" | grep -q '"name":"probe"' \
   || fail "prefixed PUT /api/connections failed: $saved"
 loaded="$(curl -fsS --max-time 5 --unix-socket "$SOCK" \
-  -H "X-Trim-Userid: $UID_NOW" -H "X-Trim-Isadmin: true" \
+  -H "X-Trim-Userid: $UID_NOW" -H "X-Trim-Isadmin: true" -H "X-Trim-Username: $USER_NAME" \
   -H "X-Niuterm-Page: 1" \
   http://localhost/app/niuterm/api/connections)"
 printf '%s' "$loaded" | grep -q '"name":"probe"' \
   || fail "prefixed GET /api/connections failed: $loaded"
+[ -f "$USERS/$USER_NAME/connections.json" ] || fail "per-user connections.json missing"
+[ -f "$USERS/$USER_NAME/credentials.json" ] || fail "per-user credentials.json missing"
+[ -f "$USERS/$USER_NAME/credentials.key" ] || fail "per-user credentials.key missing"
+[ ! -e "$USERS/connections.json" ] || fail "connections.json must not be shared at users root"
+other="$(curl -fsS --max-time 5 --unix-socket "$SOCK" \
+  -H "X-Trim-Userid: 4242" -H "X-Trim-Isadmin: false" -H "X-Trim-Username: otheruser" \
+  http://localhost/api/connections)"
+printf '%s' "$other" | grep -q '"connections":\[\]' \
+  || fail "other user should not see shared connections: $other"
+bad_status="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 --unix-socket "$SOCK" \
+  -H "X-Trim-Userid: 4243" -H "X-Trim-Isadmin: false" -H "X-Trim-Username: ../admin" \
+  http://localhost/api/connections)"
+[ "$bad_status" = "403" ] || fail "traversal username should be rejected with 403, got $bad_status"
+pass "per-user directory isolation under {TRIM_PKGVAR}/users/{username}"
 session="$(curl -fsS --max-time 5 --unix-socket "$SOCK" -X POST \
-  -H "X-Trim-Userid: $UID_NOW" -H "X-Trim-Isadmin: true" \
+  -H "X-Trim-Userid: $UID_NOW" -H "X-Trim-Isadmin: true" -H "X-Trim-Username: $USER_NAME" \
   -H "Origin: http://rewritten.invalid" \
   http://localhost/app/niuterm/api/session)"
 token="$(printf '%s' "$session" | sed -n 's/.*"token":"\([0-9a-f]*\)".*/\1/p')"
 [ -n "$token" ] || fail "prefixed session token missing: $session"
 if command -v python3 >/dev/null 2>&1; then
-  python3 - "$SOCK" "$UID_NOW" "$token" <<'PY' \
+  python3 - "$SOCK" "$UID_NOW" "$USER_NAME" "$token" <<'PY' \
     || fail "prefixed WebSocket upgrade failed"
 import socket, sys
-sock_path, uid, token = sys.argv[1:4]
+sock_path, uid, user_name, token = sys.argv[1:5]
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 s.settimeout(5)
 s.connect(sock_path)
@@ -181,6 +197,7 @@ req = (
     "Origin: http://fnos.lan:5666\r\n"
     f"X-Trim-Userid: {uid}\r\n"
     "X-Trim-Isadmin: true\r\n"
+    f"X-Trim-Username: {user_name}\r\n"
     "\r\n"
 )
 s.sendall(req.encode())
@@ -195,7 +212,7 @@ pass "prefixed API save/load and WebSocket upgrade"
 
 echo "==> WebSocket session slot lifecycle"
 command -v python3 >/dev/null 2>&1 || fail "python3 is required for WebSocket lifecycle checks"
-python3 - "$SOCK" "$UID_NOW" <<'PY' || fail "WebSocket session lifecycle check failed"
+python3 - "$SOCK" "$UID_NOW" "$USER_NAME" <<'PY' || fail "WebSocket session lifecycle check failed"
 import base64
 import json
 import os
@@ -207,7 +224,7 @@ import sys
 import threading
 import time
 
-sock_path, uid = sys.argv[1], sys.argv[2]
+sock_path, uid, user_name = sys.argv[1], sys.argv[2], sys.argv[3]
 
 
 def issue_token():
@@ -219,6 +236,7 @@ def issue_token():
             "Host: localhost\r\n"
             f"X-Trim-Userid: {uid}\r\n"
             "X-Trim-Isadmin: true\r\n"
+            f"X-Trim-Username: {user_name}\r\n"
             "Origin: http://rewritten.invalid\r\n"
             "Content-Length: 0\r\n"
             "Connection: close\r\n\r\n"
@@ -253,6 +271,7 @@ class WS:
             "Origin: http://fnos.lan:5666\r\n"
             f"X-Trim-Userid: {uid}\r\n"
             "X-Trim-Isadmin: true\r\n"
+            f"X-Trim-Username: {user_name}\r\n"
             "\r\n"
         )
         self.sock.sendall(req.encode())
@@ -470,21 +489,50 @@ PID_AFTER="$(head -n 1 "$PID_FILE" | tr -d '[:space:]')"
 pass "reinstall stops old process and starts new binary"
 
 echo "==> Upgrade (data preservation)"
-printf 'marker-known-host\n' > "$VAR/known_hosts"
-MARKER_BEFORE="$(sha256sum "$VAR/known_hosts" | awk '{print $1}')"
+KNOWN_HOSTS="$USERS/$USER_NAME/known_hosts"
+mkdir -p "$USERS/$USER_NAME"
+printf 'marker-known-host\n' > "$KNOWN_HOSTS"
+MARKER_BEFORE="$(sha256sum "$KNOWN_HOSTS" | awk '{print $1}')"
 "$TARGET/cmd/upgrade_init" || fail "upgrade_init failed"
 expect_stopped "after upgrade_init"
 [ ! -S "$SOCK" ] || fail "socket still present after stop"
 pass "upgrade_init stops old service"
 
 unpack_install
-[ -f "$VAR/known_hosts" ] || fail "data dir removed during upgrade"
-MARKER_AFTER="$(sha256sum "$VAR/known_hosts" | awk '{print $1}')"
+[ -f "$KNOWN_HOSTS" ] || fail "per-user known_hosts removed during upgrade"
+MARKER_AFTER="$(sha256sum "$KNOWN_HOSTS" | awk '{print $1}')"
 [ "$MARKER_BEFORE" = "$MARKER_AFTER" ] || fail "known_hosts changed during upgrade"
 "$TARGET/cmd/upgrade_callback" || fail "upgrade_callback failed"
 expect_running "after upgrade"
-[ "$(cat "$VAR/known_hosts")" = "marker-known-host" ] || fail "data lost after upgrade"
+[ "$(cat "$KNOWN_HOSTS")" = "marker-known-host" ] || fail "data lost after upgrade"
 pass "upgrade_callback restarts service and preserves data"
+
+echo "==> Upgrade legacy data migration"
+LEGACY_UID=5151
+LEGACY_USER="legacyuser"
+printf '{"version":1,"users":{"5151":[{"id":"legacy-1","name":"legacy","host":"legacy.lan","port":22,"username":"root"}]}}\n' > "$VAR/connections.json"
+printf '{"version":1,"users":{}}\n' > "$VAR/credentials.json"
+printf 'legacy.example:22 SHA256:LEGACY\n' > "$VAR/known_hosts"
+legacy_list="$(curl -fsS --max-time 5 --unix-socket "$SOCK" \
+  -H "X-Trim-Userid: $LEGACY_UID" -H "X-Trim-Isadmin: true" -H "X-Trim-Username: $LEGACY_USER" \
+  -H "X-Niuterm-Page: 1" \
+  http://localhost/api/connections)"
+printf '%s' "$legacy_list" | grep -q '"name":"legacy"' \
+  || fail "legacy connections were not migrated: $legacy_list"
+[ -f "$USERS/$LEGACY_USER/connections.json" ] || fail "migrated connections.json missing"
+[ -f "$USERS/$LEGACY_USER/credentials.json" ] || fail "migrated credentials.json missing"
+legacy_forget="$(curl -fsS --max-time 5 --unix-socket "$SOCK" -X POST \
+  -H "X-Trim-Userid: $LEGACY_UID" -H "X-Trim-Isadmin: true" -H "X-Trim-Username: $LEGACY_USER" \
+  -H "X-Niuterm-Page: 1" -H "Content-Type: application/json" \
+  --data-binary '{"host":"legacy.example","port":22}' \
+  http://localhost/api/host-keys/forget)"
+printf '%s' "$legacy_forget" | grep -q '"cleared":true' \
+  || fail "legacy known_hosts was not migrated: $legacy_forget"
+[ -f "$USERS/$LEGACY_USER/known_hosts" ] || fail "migrated known_hosts missing"
+[ ! -e "$VAR/connections.json" ] || fail "legacy connections.json should be deleted after migration"
+[ ! -e "$VAR/credentials.json" ] || fail "legacy credentials.json should be deleted after migration"
+[ ! -e "$VAR/known_hosts" ] || fail "legacy known_hosts should be deleted after migration"
+pass "legacy per-UID data and admin known_hosts migrate lazily and clean up"
 
 echo "==> Uninstall wizard"
 [ -f "$TARGET/wizard/uninstall" ] || fail "wizard/uninstall missing"
@@ -497,29 +545,36 @@ grep -q '"value": "delete"' "$TARGET/wizard/uninstall" \
 pass "wizard/uninstall offers keep and delete"
 
 echo "==> Uninstall (keep data)"
-printf '{"version":1,"users":{}}\n' > "$VAR/connections.json"
-printf '{"version":1,"users":{}}\n' > "$VAR/credentials.json"
-printf 'key-marker\n' > "$CONF/credentials.key"
-printf 'dot-marker\n' > "$VAR/.marker"
+mkdir -p "$USERS/$USER_NAME"
+printf '{"version":1,"connections":[]}\n' > "$USERS/$USER_NAME/connections.json"
+printf '{"version":1,"secrets":{}}\n' > "$USERS/$USER_NAME/credentials.json"
+printf 'key-marker\n' > "$USERS/$USER_NAME/credentials.key"
+printf 'dot-marker\n' > "$USERS/$USER_NAME/.marker"
+printf 'var-marker\n' > "$VAR/.marker"
 "$TARGET/cmd/uninstall_init" || fail "uninstall_init failed"
 expect_stopped "after uninstall_init"
 [ ! -S "$SOCK" ] || fail "socket still present after uninstall_init"
 wizard_data_action=keep "$TARGET/cmd/uninstall_callback" || fail "uninstall_callback (keep) failed"
-[ -f "$VAR/known_hosts" ] || fail "known_hosts should be preserved when wizard_data_action=keep"
-[ -f "$VAR/connections.json" ] || fail "connections.json should be preserved when wizard_data_action=keep"
-[ -f "$VAR/credentials.json" ] || fail "credentials.json should be preserved when wizard_data_action=keep"
-[ -f "$CONF/credentials.key" ] || fail "credentials.key should be preserved when wizard_data_action=keep"
+[ -f "$KNOWN_HOSTS" ] || fail "known_hosts should be preserved when wizard_data_action=keep"
+[ -f "$USERS/$USER_NAME/connections.json" ] || fail "connections.json should be preserved when wizard_data_action=keep"
+[ -f "$USERS/$USER_NAME/credentials.json" ] || fail "credentials.json should be preserved when wizard_data_action=keep"
+[ -f "$USERS/$USER_NAME/credentials.key" ] || fail "credentials.key should be preserved when wizard_data_action=keep"
+[ -f "$USERS/$USER_NAME/.marker" ] || fail "hidden user data should be preserved when wizard_data_action=keep"
 [ -f "$VAR/.marker" ] || fail "hidden data should be preserved when wizard_data_action=keep"
 pass "uninstall_init / uninstall_callback preserve data on keep"
 
 echo "==> Uninstall (delete data)"
 "$TARGET/cmd/uninstall_init" || fail "uninstall_init (delete) failed"
 wizard_data_action=delete "$TARGET/cmd/uninstall_callback" || fail "uninstall_callback (delete) failed"
-[ ! -e "$VAR/known_hosts" ] || fail "known_hosts should be deleted when wizard_data_action=delete"
-[ ! -e "$VAR/connections.json" ] || fail "connections.json should be deleted when wizard_data_action=delete"
-[ ! -e "$VAR/credentials.json" ] || fail "credentials.json should be deleted when wizard_data_action=delete"
-[ ! -e "$CONF/credentials.key" ] || fail "credentials.key should be deleted when wizard_data_action=delete"
+[ ! -e "$KNOWN_HOSTS" ] || fail "known_hosts should be deleted when wizard_data_action=delete"
+[ ! -e "$USERS/$USER_NAME/connections.json" ] || fail "connections.json should be deleted when wizard_data_action=delete"
+[ ! -e "$USERS/$USER_NAME/credentials.json" ] || fail "credentials.json should be deleted when wizard_data_action=delete"
+[ ! -e "$USERS/$USER_NAME/credentials.key" ] || fail "credentials.key should be deleted when wizard_data_action=delete"
+[ ! -e "$USERS/$USER_NAME/.marker" ] || fail "hidden user data should be deleted when wizard_data_action=delete"
 [ ! -e "$VAR/.marker" ] || fail "hidden data should be deleted when wizard_data_action=delete"
+if [ -d "$USERS" ] && [ -n "$(ls -A "$USERS")" ]; then
+  fail "per-user data dir should be empty when wizard_data_action=delete"
+fi
 if [ -d "$VAR" ] && [ -n "$(ls -A "$VAR")" ]; then
   fail "data dir should be empty when wizard_data_action=delete"
 fi

@@ -1,4 +1,4 @@
-//! Gateway peer-credential and administrator header verification (fail-closed).
+//! Gateway peer-credential and user identity header verification (fail-closed).
 
 use thiserror::Error;
 
@@ -9,9 +9,13 @@ pub struct PeerCred {
     pub pid: i32,
 }
 
-/// Authenticated fnOS administrator user ID, inserted by the auth middleware.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AuthenticatedUser(pub u32);
+/// Authenticated fnOS user identity, inserted by the auth middleware.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthenticatedUser {
+    pub uid: u32,
+    pub username: String,
+    pub is_admin: bool,
+}
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum AuthError {
@@ -21,10 +25,27 @@ pub enum AuthError {
     UntrustedGroup { actual: u32, expected: u32 },
     #[error("invalid X-Trim-Userid header")]
     InvalidUserId,
-    #[error("administrator flag missing or not true")]
-    NotAdmin,
+    #[error("invalid X-Trim-Isadmin header")]
+    InvalidIsAdmin,
+    #[error("invalid X-Trim-Username header")]
+    InvalidUsername,
     #[error("unexpected origin")]
     InvalidOrigin,
+}
+
+/// Reject usernames that could escape or confuse the per-user data directory.
+/// Only single-component names made of letters/digits and `_.-` are accepted.
+pub fn validate_username(username: &str) -> bool {
+    let mut chars = username.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if username.len() > 64 || username.contains("..") || first == '.' {
+        return false;
+    }
+    username
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
 }
 
 /// Verify the Unix Socket peer and fnOS gateway headers.
@@ -37,7 +58,8 @@ pub fn verify_peer(
     trusted_gid: Option<u32>,
     user_id: &str,
     is_admin: &str,
-) -> Result<u32, AuthError> {
+    username: &str,
+) -> Result<AuthenticatedUser, AuthError> {
     if cred.uid != trusted_uid {
         return Err(AuthError::UntrustedPeer {
             actual: cred.uid,
@@ -55,10 +77,22 @@ pub fn verify_peer(
     if user_id.is_empty() || !user_id.bytes().all(|b| b.is_ascii_digit()) {
         return Err(AuthError::InvalidUserId);
     }
-    if is_admin != "true" {
-        return Err(AuthError::NotAdmin);
+    let is_admin = match is_admin {
+        "true" => true,
+        "false" => false,
+        _ => return Err(AuthError::InvalidIsAdmin),
+    };
+    if !validate_username(username) {
+        return Err(AuthError::InvalidUsername);
     }
-    user_id.parse::<u32>().map_err(|_| AuthError::InvalidUserId)
+    let uid = user_id
+        .parse::<u32>()
+        .map_err(|_| AuthError::InvalidUserId)?;
+    Ok(AuthenticatedUser {
+        uid,
+        username: username.to_owned(),
+        is_admin,
+    })
 }
 
 /// Parse a `host[:port]` authority (supports bracketed IPv6) into
@@ -100,14 +134,6 @@ fn parse_origin(origin: &str) -> Option<(bool, String, Option<u16>)> {
     Some((https, host, port))
 }
 
-/// fnOS FN Connect / mobile app origins use these HTTPS domains.
-fn is_fn_connect_host(host: &str) -> bool {
-    host == "fnos.net"
-        || host.ends_with(".fnos.net")
-        || host == "5ddd.com"
-        || host.ends_with(".5ddd.com")
-}
-
 /// Verify same-origin for requests that carry an `Origin` header.
 ///
 /// An absent `Origin` is allowed because the fnOS gateway may not forward it.
@@ -115,13 +141,13 @@ fn is_fn_connect_host(host: &str) -> bool {
 /// - `Sec-Fetch-Site: same-origin` is trusted; cross-site/same-site is rejected.
 /// - the gateway strips the port from `Host` (e.g. `Host: nas.local` while
 ///   `Origin: http://nas.local:5666`), so a portless `Host` matches by hostname.
-/// - FN Connect / app WebSocket origins on fnOS domains are allowed when the
-///   gateway rewrites `Host` to `localhost` or a LAN IP.
+/// - WebSocket upgrades never rely on this Host/Origin comparison: they must
+///   present a single-use token minted by `/api/session` after a fully
+///   authenticated same-origin request, so a rewritten Host cannot matter.
 pub fn verify_origin(
     origin: Option<&str>,
     host: Option<&str>,
     sec_fetch_site: Option<&str>,
-    is_websocket: bool,
     allowed_origins: &[String],
 ) -> Result<(), AuthError> {
     let Some(origin) = origin.filter(|o| !o.is_empty()) else {
@@ -145,9 +171,6 @@ pub fn verify_origin(
         {
             return Ok(());
         }
-        if is_websocket && https && is_fn_connect_host(&origin_host) {
-            return Ok(());
-        }
         return Err(AuthError::InvalidOrigin);
     }
     // Gateway strips Host port; absence of a port means hostname match is enough.
@@ -169,20 +192,14 @@ pub fn verify_request(
     cfg: &crate::config::Config,
     user_id: Option<&str>,
     is_admin: Option<&str>,
+    username: Option<&str>,
     origin: Option<&str>,
     host: Option<&str>,
     sec_fetch_site: Option<&str>,
-    is_websocket: bool,
     skip_origin: bool,
-) -> Result<u32, AuthError> {
+) -> Result<AuthenticatedUser, AuthError> {
     if !skip_origin {
-        verify_origin(
-            origin,
-            host,
-            sec_fetch_site,
-            is_websocket,
-            &cfg.allowed_origins(),
-        )?;
+        verify_origin(origin, host, sec_fetch_site, &cfg.allowed_origins())?;
     }
     verify_peer(
         cred,
@@ -190,6 +207,7 @@ pub fn verify_request(
         cfg.trusted_gateway_gid,
         user_id.unwrap_or(""),
         is_admin.unwrap_or(""),
+        username.unwrap_or(""),
     )
 }
 
@@ -205,7 +223,7 @@ mod tests {
             pid: 1,
         };
         assert_eq!(
-            verify_peer(&cred, 0, None, "1000", "true"),
+            verify_peer(&cred, 0, None, "1000", "true", "alice"),
             Err(AuthError::UntrustedPeer {
                 actual: 1000,
                 expected: 0
@@ -214,21 +232,65 @@ mod tests {
     }
 
     #[test]
-    fn accepts_digits_and_admin_only() {
+    fn accepts_all_valid_gateway_users() {
         let cred = PeerCred {
             uid: 0,
             gid: 0,
             pid: 1,
         };
-        assert_eq!(verify_peer(&cred, 0, None, "1001", "true"), Ok(1001));
+        let expected_admin = AuthenticatedUser {
+            uid: 1001,
+            username: "alice".to_owned(),
+            is_admin: true,
+        };
         assert_eq!(
-            verify_peer(&cred, 0, None, "1001", "false"),
-            Err(AuthError::NotAdmin)
+            verify_peer(&cred, 0, None, "1001", "true", "alice"),
+            Ok(expected_admin)
         );
         assert_eq!(
-            verify_peer(&cred, 0, None, "root", "true"),
+            verify_peer(&cred, 0, None, "1001", "false", "alice"),
+            Ok(AuthenticatedUser {
+                uid: 1001,
+                username: "alice".to_owned(),
+                is_admin: false,
+            })
+        );
+        assert_eq!(
+            verify_peer(&cred, 0, None, "root", "true", "alice"),
             Err(AuthError::InvalidUserId)
         );
+        assert_eq!(
+            verify_peer(&cred, 0, None, "1001", "maybe", "alice"),
+            Err(AuthError::InvalidIsAdmin)
+        );
+        assert_eq!(
+            verify_peer(&cred, 0, None, "1001", "true", ""),
+            Err(AuthError::InvalidUsername)
+        );
+    }
+
+    #[test]
+    fn validates_usernames_against_path_traversal() {
+        for ok in ["abc", "alice-01", "user.name", "User_01"] {
+            assert!(validate_username(ok), "{ok} should be accepted");
+        }
+        for bad in [
+            "",
+            ".",
+            "..",
+            "../admin",
+            "a/b",
+            "a\\b",
+            "a..b",
+            ".hidden",
+            "用户",
+            "a b",
+            "a: b",
+            "abc\n",
+            &"a".repeat(65),
+        ] {
+            assert!(!validate_username(bad), "{bad:?} should be rejected");
+        }
     }
 
     #[test]
@@ -247,35 +309,39 @@ mod tests {
                 &cred,
                 &cfg,
                 Some("1000"),
-                Some("true"),
+                Some("false"),
+                Some("alice"),
                 Some("https://evil.example"),
                 Some("nas.local"),
                 None,
-                true,
                 true
             ),
-            Ok(1000)
+            Ok(AuthenticatedUser {
+                uid: 1000,
+                username: "alice".to_owned(),
+                is_admin: false,
+            })
         );
         assert_eq!(
             verify_request(
                 &cred,
                 &cfg,
                 Some("1000"),
-                Some("false"),
+                Some("true"),
+                Some("../admin"),
                 Some("https://evil.example"),
                 Some("nas.local"),
                 None,
-                true,
                 true
             ),
-            Err(AuthError::NotAdmin)
+            Err(AuthError::InvalidUsername)
         );
     }
 
     #[test]
     fn origin_matches_host() {
         assert_eq!(
-            verify_origin(None, Some("nas.local:8443"), None, false, &[]),
+            verify_origin(None, Some("nas.local:8443"), None, &[]),
             Ok(())
         );
         assert_eq!(
@@ -283,19 +349,12 @@ mod tests {
                 Some("https://nas.local:8443"),
                 Some("nas.local:8443"),
                 None,
-                false,
                 &[]
             ),
             Ok(())
         );
         assert_eq!(
-            verify_origin(
-                Some("http://nas.local:5666"),
-                Some("nas.local"),
-                None,
-                false,
-                &[]
-            ),
+            verify_origin(Some("http://nas.local:5666"), Some("nas.local"), None, &[]),
             Ok(())
         );
         assert_eq!(
@@ -303,7 +362,6 @@ mod tests {
                 Some("https://evil.example"),
                 Some("nas.local:8443"),
                 None,
-                false,
                 &[]
             ),
             Err(AuthError::InvalidOrigin)
@@ -318,7 +376,6 @@ mod tests {
                 Some("http://nas.local:5666"),
                 Some("localhost"),
                 Some("same-origin"),
-                false,
                 &[]
             ),
             Ok(())
@@ -329,29 +386,18 @@ mod tests {
                 Some("http://nas.local:5666"),
                 Some("localhost"),
                 Some("cross-site"),
-                false,
                 &[]
             ),
             Err(AuthError::InvalidOrigin)
         );
-        // FN Connect WebSocket origins allowed when Host is rewritten.
+        // A rewritten Host (localhost) no longer matches any remote Origin: the
+        // WebSocket path relies on a single-use token instead of this check, so
+        // such an Origin is rejected here.
         assert_eq!(
             verify_origin(
                 Some("https://abc.app.5ddd.com:5666"),
                 Some("localhost"),
                 None,
-                true,
-                &[]
-            ),
-            Ok(())
-        );
-        // Same FN Connect origin rejected for plain HTTP assets.
-        assert_eq!(
-            verify_origin(
-                Some("https://abc.app.5ddd.com:5666"),
-                Some("localhost"),
-                None,
-                false,
                 &[]
             ),
             Err(AuthError::InvalidOrigin)
@@ -362,7 +408,6 @@ mod tests {
                 Some("https://proxy.example"),
                 Some("localhost"),
                 None,
-                false,
                 &["https://proxy.example".to_owned()]
             ),
             Ok(())
