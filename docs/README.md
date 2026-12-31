@@ -13,6 +13,7 @@
 | [用户指南](user-guide.md)      | 安装、连接管理、密码 / SSH 密钥认证、终端操作、快捷键、导入导出   |
 | [架构设计](architecture.md)    | 端到端链路、模块职责、HTTP / WebSocket 接口、协议消息、数据结构   |
 | [安全模型](security.md)        | 网关鉴权、会话租约、主机指纹、凭据加密、限流与超时、数据清理      |
+| [统一网关接入](gateway.md)     | fnOS 统一网关：Header、跨站防护、WebSocket 接入规范                |
 | [构建与发布](build.md)         | 本地开发、检查脚本、Linux / Windows 打包、版本管理、CI 与发布流程 |
 | [贡献指南](../CONTRIBUTING.md) | 开发约定、提交规范、PR 流程                                       |
 | [安全策略](../SECURITY.md)     | 漏洞私下报告方式                                                  |
@@ -26,7 +27,7 @@
 - **离线静态前端**：Vue 3 + Vite + `@xterm/xterm` + Pinia，打包进 FPK，无外部 CDN。
 - **多标签终端**：最多 6 个并行标签；连接配置服务端持久化、按 fnOS 用户隔离。
 - **认证方式**：密码、键盘交互、SSH 私钥（OpenSSH / PEM / PPK，支持口令私钥）。
-- **凭据可选保存**：显式勾选后以 AES-256-GCM 加密落盘，默认不保存。
+- **凭据可选保存**：显式勾选后以 AES-256-GCM 加密落盘，默认不保存；禁用保存密码的版本不保存任何凭据，点击连接时选择密码或 SSH 密钥并输入一次性凭据。
 - **双架构 FPK**：`x86_64-unknown-linux-musl` 与 `aarch64-unknown-linux-musl`。
 - **界面多语言**：简体中文、繁體中文、English；浅色 / 深色主题。
 

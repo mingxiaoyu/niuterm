@@ -26,13 +26,14 @@ Native SSH terminal for fnOS · Vue 3 + Rust/russh/tokio · WebSocket + PTY · D
 ## Features
 
 - **Pure Rust SSH client**: SSH protocol implemented directly with `russh`, with no dependency on the system `ssh` binary; supports host key verification (TOFU), password and keyboard-interactive auth, SSH private key auth (OpenSSH / PEM / PPK, including passphrase-protected keys), window size sync, keepalive and backpressure.
-- **fnOS gateway integration**: Listens only on a Unix Socket, validates login state via `SO_PEERCRED` and administrator headers, opens no extra TCP port, and runs as a dedicated non-root application account.
+- **fnOS gateway integration**: Listens only on a Unix Socket, validates login state via `SO_PEERCRED` and user identity headers (`X-Trim-Userid` / `X-Trim-Username` / `X-Trim-Isadmin`), available to all fnOS users, opens no extra TCP port, and runs as a dedicated non-root application account.
 - **Offline frontend**: Vue 3 + Vite + `@xterm/xterm` + Pinia UI; build output is fully static, bundled into `niuterm/app/ui/`, served through the gateway, with no external CDN.
 - **Multi-tab terminal**: Up to 6 concurrent tabs; connection search/sort/edit/rename/lock/delete and per-host saved fingerprint clearing; JSON config import/export (no passwords or keys, merged and deduplicated, ≤64 KiB / ≤30 entries); terminal content export, search, copy/paste, CJK input, mobile shortcut bar, light/dark themes, narrow-screen layout.
 - **Multilingual UI**: Simplified Chinese, Traditional Chinese and English; language and theme preferences are stored locally in the browser; backend error messages are localized.
-- **Server-side connection persistence**: Saved per fnOS user in `${TRIM_PKGVAR}/connections.json` (metadata only: host/port/username/auth method); optional saved passwords or SSH private keys and passphrases live in `${TRIM_PKGVAR}/credentials.json`, encrypted with AES-256-GCM (random nonce, AAD bound to user UID and connection ID), with a random 32-byte key in `${TRIM_PKGETC}/credentials.key` and `0600` permissions. Saved credentials are never echoed back; log in from another browser or computer to restore them.
+- **Server-side connection persistence**: Saved per fnOS username under the app-private data directory `${TRIM_PKGVAR}/users/{username}/` (directory `0700`); `connections.json` stores metadata only (host/port/username/auth method); optional saved passwords or SSH private keys and passphrases live in `credentials.json`, encrypted with AES-256-GCM (random nonce, AAD bound to user UID and connection ID), with an independent random 32-byte key per user in `credentials.key` and host keys in `known_hosts`, all files `0600`. Saved credentials are never echoed back; log in from another browser or computer to restore them.
 - **Session governance**: Concurrency limits, input/output rate limiting, idle and lifetime timeouts, login lease, graceful reclamation; credentials are never logged, SSH is never enabled automatically, and privilege escalation is off by default.
 - **Dual-arch FPK**: Manual installation from the fnOS App Center with x86_64 and ARM64 packages.
+- **Automatic upgrade migration**: Legacy global per-UID connections and encrypted credentials under `${TRIM_PKGVAR}` migrate lazily into `${TRIM_PKGVAR}/users/{username}/` on each user's first access, with credentials re-encrypted under a fresh per-user key and legacy files/key removed after migration; the legacy global `known_hosts` is migrated only for administrator users and deleted afterwards.
 - **Optional data deletion on uninstall**: The uninstall wizard offers keeping data (default; connection config and host keys restored after reinstall) or deleting all app data (irreversible).
 
 ## Status
@@ -96,15 +97,15 @@ Outputs are `dist/Niuterm-<version>-x86.fpk` and `dist/Niuterm-<version>-arm.fpk
 Browser (Vue 3 + @xterm/xterm + Pinia)
   │  HTTPS + WebSocket  /app/niuterm
   ▼
-fnOS unified gateway ── SO_PEERCRED (UID/GID) + X-Trim-Userid + X-Trim-Isadmin: true
+fnOS unified gateway ── SO_PEERCRED (UID/GID) + X-Trim-Userid + X-Trim-Username + X-Trim-Isadmin
   │  Unix Socket  ${TRIM_APPDEST}/app.sock (0600 / 0660 with trusted GID)
   ▼
 niuterm service (dedicated niuterm account, refuses root)
-  ├─ auth       peer credentials, admin headers, same-origin, 60s lease
+  ├─ auth       peer credentials, user identity headers, same-origin, 60s lease
   ├─ gateway    axum serving ui/ static assets, API and WebSocket
   ├─ protocol   WS messages, seq/ACK window, rate limiting
   ├─ session    session registry, concurrency and rate limits, idle/lifetime timeouts, task cleanup
-  ├─ store      server-side connection metadata and encrypted credentials (per fnOS UID)
+  ├─ store      server-side connection metadata and encrypted credentials (per fnOS username in app data dir)
   ├─ ssh        russh::client host keys, auth, pty-req + shell, window-change
   └─ diag       structured logs and bounded diagnostic event ring
                         │
@@ -120,7 +121,7 @@ niuterm service (dedicated niuterm account, refuses root)
 | `src/gateway`  | HTTP/1.1 over Unix Socket (`.with_upgrades()` for WS); strips the gateway prefix (`--base-path`, default `/app/niuterm`), serves installed `ui/` static assets and SPA fallback, `/ws` bidirectional bridge with lease/timeout governance, `GET/PUT /api/connections`                                                                                                             |
 | `src/protocol` | WS messages mirroring `frontend/src/types/protocol.ts`, target validation and token-bucket rate limits                                                                                                                                                                                                                                                                            |
 | `src/session`  | `SessionManager` tracks global/per-user session limits and cancellation tokens                                                                                                                                                                                                                                                                                                    |
-| `src/store`    | Stores connection metadata per `X-Trim-Userid` in `${TRIM_PKGVAR}/connections.json` (atomic writes, 0600, ≤30 entries, field whitelist); optional saved password / SSH private key and passphrase encrypted with AES-256-GCM in `credentials.json`, random 32-byte key in `${TRIM_PKGETC}/credentials.key` (both 0600); credential input fields are write-only and never returned |
+| `src/store`    | Stores connection metadata per fnOS username in `${TRIM_PKGVAR}/users/{username}/connections.json` (atomic writes, 0600, ≤30 entries, field whitelist); optional saved password / SSH private key and passphrase encrypted with AES-256-GCM in `credentials.json`, independent 32-byte key per user in `credentials.key` (all 0600; directory 0700); credential input fields are write-only and never returned |
 | `src/ssh`      | `russh` client Handler (TOFU `known_hosts` with host key change rejection, password / SSH key / keyboard-interactive auth), PTY/Shell channel, window changes and backpressure (15s × 3 keepalive)                                                                                                                                                                                |
 | `src/diag`     | Logging setup and bounded diagnostic event ring; keystrokes, passwords, private keys, passphrases and terminal output are never logged                                                                                                                                                                                                                                            |
 
@@ -141,7 +142,7 @@ The frontend is built with Vue 3 + Vite + `@xterm/xterm` + Pinia. Build output g
 ### Security model
 
 - Listens only on a Unix Socket, no TCP terminal port; the service account is non-root.
-- Every request verifies `SO_PEERCRED` peer UID (default: trust UID 0 only; GID configurable after verifying on real devices), a numeric `X-Trim-Userid`, and `X-Trim-Isadmin: true`; WS and renewals verify same-origin `Origin`.
+- Every request verifies `SO_PEERCRED` peer UID (default: trust UID 0 only; GID configurable after verifying on real devices), a numeric `X-Trim-Userid`, a whitelisted `X-Trim-Username` (path traversal rejected), and `X-Trim-Isadmin: true/false`; WS and renewals verify same-origin `Origin`; each user's data is isolated in `${TRIM_PKGVAR}/users/{username}/`.
 - Page API requests carry a custom `X-Niuterm-Page: 1` header (cross-site requests trigger a CORS preflight and are rejected), proving same-origin when the gateway rewrites `Host`/`Origin`. Before opening a WebSocket, the page calls `POST`/`GET /api/session` to obtain a 5-minute, single-use, UID-bound random token and submits it as `?token=` during the handshake, avoiding false rejections when the gateway rewrites `Origin`. The token endpoint itself does not depend on custom headers or rewritten `Host`/`Origin` (no CORS on the response, unreadable cross-site, and still gated by `SO_PEERCRED` and `X-Trim-*`), compatible with gateways that strip custom request headers; if the frontend cannot obtain a token it reports an explicit error and does not open a tokenless WebSocket.
 - Login lease is 60s; the frontend is prompted to renew every 20s with 5s retries; sessions are reclaimed when the lease expires.
 - Host keys are confirmed on first use (TOFU); known host key changes are rejected.
@@ -151,7 +152,7 @@ The frontend is built with Vue 3 + Vite + `@xterm/xterm` + Pinia. Build output g
 ### Uninstall and data retention
 
 - `wizard/uninstall` collects `wizard_data_action`: `keep` (default) or `delete`.
-- `cmd/uninstall_init` only stops the service; `cmd/uninstall_callback` clears `${TRIM_PKGVAR}` and `${TRIM_PKGETC}` contents (`connections.json`, `credentials.json`, `credentials.key`, `known_hosts`, logs, etc.) only when `delete` is selected; with `keep`, all data is preserved and restored after reinstall.
+- `cmd/uninstall_init` only stops the service; `cmd/uninstall_callback` clears `${TRIM_PKGVAR}` and `${TRIM_PKGETC}` contents (per-user `connections.json`, `credentials.json`, `credentials.key`, `known_hosts`, logs, etc.) only when `delete` is selected; with `keep`, all data is preserved and restored after reinstall.
 - Cleanup removes only contents under `${TRIM_PKGVAR}` and `${TRIM_PKGETC}`, never the system-managed directory itself; empty paths, the root directory, or paths containing `..` are refused.
 
 ## License
